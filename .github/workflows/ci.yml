@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        go-version: ["1.25", "stable"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go-version }}
+      - name: Install Rust wasm32 target
+        run: rustup target add wasm32-unknown-unknown
+      - name: Vet & Race Tests
+        run: |
+          go vet ./...
+          go test -v -race ./...
+      - name: Build CLI, Run Demo & Verify All Examples
+        run: |
+          go build -o bin/murk-seal ./cmd/murk-seal
+          bin/murk-seal demo --fast
+          for f in examples/*.rs; do
+            bin/murk-seal build --src "$f" --finding "EX-$(basename "$f" .rs)" --out "/tmp/$(basename "$f" .rs).mseal"
+            bin/murk-seal verify "/tmp/$(basename "$f" .rs).mseal"
+          done
+      - name: Cross-compile Check (linux/amd64, linux/arm64, darwin/amd64, darwin/arm64)
+        run: |
+          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /dev/null ./cmd/murk-seal
+          GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /dev/null ./cmd/murk-seal
+          GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /dev/null ./cmd/murk-seal
+          GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /dev/null ./cmd/murk-seal

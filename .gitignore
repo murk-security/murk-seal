@@ -1,0 +1,8 @@
+/bin/
+/murk-seal
+*.key
+*.mseal
+!cmd/murk-seal/demo_idor.mseal
+*.retire.json
+*.jsonl
+.DS_Store

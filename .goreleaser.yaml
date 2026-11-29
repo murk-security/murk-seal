@@ -1,0 +1,93 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+version: 2
+
+project_name: murk-seal
+
+builds:
+  - id: murk-seal
+    main: ./cmd/murk-seal
+    binary: murk-seal
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+    goos:
+      - linux
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+
+archives:
+  - id: default
+    ids:
+      - murk-seal
+    formats:
+      - tar.gz
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+      - LICENSE
+      - examples/*
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  sort: asc
+  use: git
+  filters:
+    exclude:
+      - '^test(\([[:word:]/-]+\))?:'
+      - '^chore(\([[:word:]/-]+\))?:'
+      - '^ci(\([[:word:]/-]+\))?:'
+      - '^Merge pull request'
+      - '^Merge branch'
+  groups:
+    - title: Breaking Changes
+      regexp: '^.*(?:BREAKING CHANGE|!):.*$'
+      order: 0
+    - title: Features
+      regexp: '^.*?feat(\([[:word:]/-]+\))?:'
+      order: 1
+    - title: Security & Guards
+      regexp: '^.*?sec(?:urity)?(\([[:word:]/-]+\))?:'
+      order: 2
+    - title: Bug Fixes
+      regexp: '^.*?fix(\([[:word:]/-]+\))?:'
+      order: 3
+    - title: Performance
+      regexp: '^.*?perf(\([[:word:]/-]+\))?:'
+      order: 4
+    - title: Documentation
+      regexp: '^.*?docs(\([[:word:]/-]+\))?:'
+      order: 5
+    - title: Other Changes
+      order: 999
+
+# Ready-to-enable Homebrew tap (GoReleaser v2 homebrew_casks).
+# Uncomment once github.com/murk-security/homebrew-tap exists and
+# HOMEBREW_TAP_GITHUB_TOKEN (PAT with contents:write on the tap repo) is configured:
+#
+# homebrew_casks:
+#   - name: murk-seal
+#     ids:
+#       - default
+#     repository:
+#       owner: murk-security
+#       name: homebrew-tap
+#       branch: main
+#       token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+#     directory: Casks
+#     homepage: "https://github.com/murk-security/murk-seal"
+#     description: "Agent-native Layer-7 WebAssembly runtime shields for live web apps and APIs"
+#     binaries:
+#       - murk-seal
+#     hooks:
+#       post:
+#         install_steps: |
+#           on_macos do
+#             run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/murk-seal"]
+#           end
