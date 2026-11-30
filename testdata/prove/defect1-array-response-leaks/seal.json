@@ -1,0 +1,22 @@
+{
+  "description": "Defect 1: recorded exploit is a JSON array; a guard that strips only the top-level field leaks password_hash at [*]. prove must FAIL on the real recorded exploit.",
+  "template": "strip_response_fields",
+  "params": {
+    "fields": [
+      "password_hash"
+    ]
+  },
+  "routes": [
+    {
+      "methods": [
+        "GET"
+      ],
+      "path_prefix": "/api/users",
+      "match": "segment"
+    }
+  ],
+  "expect": "fail",
+  "expect_failures": {
+    "exploit-list": "forbidden key(s) reached the client: password_hash"
+  }
+}

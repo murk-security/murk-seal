@@ -1,0 +1,15 @@
+{
+  "description": "Defect 7 fixed: the same route carries the exploit (Alice reads Bob's invoice) and a control (Bob reads his own). Rows are classified by the trigger property: the attacker's read must be neutralised, the owner's read must pass byte-identical.",
+  "wasm": "demo_idor",
+  "jwt_secret": "fixture-jwt-secret",
+  "routes": [
+    {
+      "methods": [
+        "GET"
+      ],
+      "path_prefix": "/api/invoices",
+      "match": "segment"
+    }
+  ],
+  "expect": "pass"
+}

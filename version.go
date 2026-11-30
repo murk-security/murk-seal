@@ -14,5 +14,6 @@ func Features() []string {
 		"reload-unload", // SIGHUP in directory mode unloads seals whose .mseal is gone
 		"route-segment", // RouteRule.match = "segment"
 		"templates",     // murk-seal template list|build|verify (prebuilt, parameterised guards)
+		"prove",         // murk-seal prove (cases format murk.seal.prove/v1)
 	}
 }

@@ -1,0 +1,48 @@
+{
+  "format": "murk.seal.prove/v1",
+  "cases": [
+    {
+      "id": "exploit-form-role",
+      "kind": "exploit",
+      "request": {
+        "method": "POST",
+        "path": "/signup",
+        "body": "email=a%40a.test&role=admin",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded"
+        }
+      },
+      "response": {
+        "status": 302,
+        "headers": {
+          "Location": "/welcome"
+        },
+        "body": ""
+      },
+      "forbidden": {
+        "request": [
+          "role"
+        ]
+      }
+    },
+    {
+      "id": "benign-form",
+      "kind": "benign",
+      "request": {
+        "method": "POST",
+        "path": "/signup",
+        "body": "email=b%40b.test&name=Bob",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded"
+        }
+      },
+      "response": {
+        "status": 302,
+        "headers": {
+          "Location": "/welcome"
+        },
+        "body": ""
+      }
+    }
+  ]
+}

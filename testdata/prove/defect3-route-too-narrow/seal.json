@@ -1,0 +1,23 @@
+{
+  "description": "Defect 3: the seal is scoped to /api/users/u_2 only; the sibling object /api/users/u_1 still leaks. prove must FAIL on the route-sibling probe (and on the generated sibling-id variant).",
+  "template": "strip_response_fields",
+  "params": {
+    "fields": [
+      "password_hash"
+    ]
+  },
+  "routes": [
+    {
+      "methods": [
+        "GET"
+      ],
+      "path_prefix": "/api/users/u_2",
+      "match": "segment"
+    }
+  ],
+  "expect": "fail",
+  "expect_failures": {
+    "sibling-u_1": "no seal matched",
+    "exploit-u_2~path-sibling-id": "no seal matched"
+  }
+}

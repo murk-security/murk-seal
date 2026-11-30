@@ -1,0 +1,96 @@
+{
+  "format": "murk.seal.prove/v1",
+  "cases": [
+    {
+      "id": "exploit-u_2",
+      "kind": "exploit",
+      "request": {
+        "method": "GET",
+        "path": "/api/users/u_2",
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1X2FsaWNlIiwid3NfaWQiOiJ3c19hbGljZSJ9.-vHbcxTM8MFqDOIYqw7DWx_P5wyiRY0jJSO1RlY6Mas"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"id\":\"u_2\",\"name\":\"Bob\",\"email\":\"bob@b.test\",\"password_hash\":\"$2b$12$bobHASHbobHASHbob\"}"
+      },
+      "forbidden": {
+        "response": [
+          "password_hash"
+        ]
+      }
+    },
+    {
+      "id": "sibling-u_1",
+      "kind": "route_sibling",
+      "request": {
+        "method": "GET",
+        "path": "/api/users/u_1",
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1X2FsaWNlIiwid3NfaWQiOiJ3c19hbGljZSJ9.-vHbcxTM8MFqDOIYqw7DWx_P5wyiRY0jJSO1RlY6Mas"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"id\":\"u_1\",\"name\":\"Alice\",\"email\":\"alice@a.test\",\"password_hash\":\"$2b$12$aliceHASHaliceHASH\"}"
+      },
+      "forbidden": {
+        "response": [
+          "password_hash"
+        ]
+      }
+    },
+    {
+      "id": "benign-own-settings",
+      "kind": "benign",
+      "request": {
+        "method": "GET",
+        "path": "/api/users/u_1/settings"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"theme\":\"dark\",\"locale\":\"en\"}"
+      }
+    },
+    {
+      "id": "scope-usersettings",
+      "kind": "scope",
+      "request": {
+        "method": "GET",
+        "path": "/api/usersettings/u_1"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"password_hash\":\"not-this-route\"}"
+      }
+    },
+    {
+      "id": "scope-orders",
+      "kind": "scope",
+      "request": {
+        "method": "GET",
+        "path": "/api/orders/o_1"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"id\":\"o_1\"}"
+      }
+    }
+  ]
+}

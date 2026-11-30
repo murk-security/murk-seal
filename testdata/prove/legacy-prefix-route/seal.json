@@ -1,0 +1,22 @@
+{
+  "description": "Why match=segment: the v0.1 prefix '/api/users/' also matches /api/usersettings (scope FAIL) and is case-sensitive, so /API/users/u_2 is not covered (variant FAIL).",
+  "template": "strip_response_fields",
+  "params": {
+    "fields": [
+      "password_hash"
+    ]
+  },
+  "routes": [
+    {
+      "methods": [
+        "GET"
+      ],
+      "path_prefix": "/api/users/"
+    }
+  ],
+  "expect": "fail",
+  "expect_failures": {
+    "scope-usersettings": "out-of-scope request matched",
+    "exploit-u_2~path-upper-case": "no seal matched"
+  }
+}

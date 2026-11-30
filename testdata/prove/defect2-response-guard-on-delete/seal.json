@@ -1,0 +1,22 @@
+{
+  "description": "Defect 2: a response-phase guard cannot stop a blind DELETE; the delete already happened upstream. Harm defaults to 'request' for state-changing methods, so prove must FAIL.",
+  "template": "strip_response_fields",
+  "params": {
+    "fields": [
+      "owner_id"
+    ]
+  },
+  "routes": [
+    {
+      "methods": [
+        "DELETE"
+      ],
+      "path_prefix": "/api/notes",
+      "match": "segment"
+    }
+  ],
+  "expect": "fail",
+  "expect_failures": {
+    "exploit-delete-other": "state-changing request reached the upstream intact"
+  }
+}

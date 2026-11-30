@@ -1,0 +1,19 @@
+{
+  "description": "SSRF: the recorded exploit points webhook_url at loopback; generated variants try integer/hex/octal/short IPv4, IPv6, localhost, wildcard DNS, userinfo, cloud metadata, file:// and gopher://, duplicate keys and form re-encoding. All must be denied before the upstream; a public URL passes.",
+  "template": "block_ssrf_url",
+  "params": {
+    "locators": [
+      "json:webhook_url"
+    ]
+  },
+  "routes": [
+    {
+      "methods": [
+        "POST"
+      ],
+      "path_prefix": "/api/webhooks",
+      "match": "segment"
+    }
+  ],
+  "expect": "pass"
+}

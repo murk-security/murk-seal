@@ -1,0 +1,20 @@
+{
+  "description": "Defect 1 fixed: list every path where the field occurs ([*] for arrays). Passes, including generated path variants, a sibling id and scope controls.",
+  "template": "strip_response_fields",
+  "params": {
+    "fields": [
+      "password_hash",
+      "[*].password_hash"
+    ]
+  },
+  "routes": [
+    {
+      "methods": [
+        "GET"
+      ],
+      "path_prefix": "/api/users",
+      "match": "segment"
+    }
+  ],
+  "expect": "pass"
+}

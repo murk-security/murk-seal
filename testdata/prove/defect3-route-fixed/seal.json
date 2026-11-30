@@ -1,0 +1,19 @@
+{
+  "description": "Defect 3 fixed: route = method + static prefix before the variable segment, match=segment. Passes; /api/usersettings stays out of scope.",
+  "template": "strip_response_fields",
+  "params": {
+    "fields": [
+      "password_hash"
+    ]
+  },
+  "routes": [
+    {
+      "methods": [
+        "GET"
+      ],
+      "path_prefix": "/api/users",
+      "match": "segment"
+    }
+  ],
+  "expect": "pass"
+}

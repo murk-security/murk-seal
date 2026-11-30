@@ -1,0 +1,16 @@
+{
+  "description": "Exposure route: /.git is denied (case, encoding, dot-segment and ;param variants included); look-alike routes stay in scope of nothing.",
+  "template": "block_route",
+  "params": {
+    "paths": [
+      "/.git"
+    ]
+  },
+  "routes": [
+    {
+      "path_prefix": "/.git",
+      "match": "segment"
+    }
+  ],
+  "expect": "pass"
+}

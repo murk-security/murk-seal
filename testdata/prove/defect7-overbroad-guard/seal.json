@@ -1,0 +1,22 @@
+{
+  "description": "Defect 7, other side: a guard that blocks the whole route neutralises the exploit but also blocks the owner's legitimate read. prove must FAIL on the benign control.",
+  "template": "block_route",
+  "params": {
+    "paths": [
+      "/api/invoices"
+    ]
+  },
+  "routes": [
+    {
+      "methods": [
+        "GET"
+      ],
+      "path_prefix": "/api/invoices",
+      "match": "segment"
+    }
+  ],
+  "expect": "fail",
+  "expect_failures": {
+    "owner-bob-reads-own": "benign request denied"
+  }
+}

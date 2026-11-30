@@ -1,0 +1,18 @@
+{
+  "description": "Defect 7 as it happened: every cited row labelled exploit, so the owner's legitimate read is 'expected' to be blocked. prove must FAIL instead of producing a guard that blocks the owner.",
+  "wasm": "demo_idor",
+  "jwt_secret": "fixture-jwt-secret",
+  "routes": [
+    {
+      "methods": [
+        "GET"
+      ],
+      "path_prefix": "/api/invoices",
+      "match": "segment"
+    }
+  ],
+  "expect": "fail",
+  "expect_failures": {
+    "owner-bob-reads-own-labelled-exploit": "not denied"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "description": "CVE-2025-29927: x-middleware-subrequest is denied on every route (also as x_middleware_subrequest); normal requests pass.",
+  "template": "block_header",
+  "params": {
+    "headers": [
+      "x-middleware-subrequest"
+    ]
+  },
+  "routes": [
+    {
+      "path_prefix": "/",
+      "match": "segment"
+    }
+  ],
+  "expect": "pass"
+}

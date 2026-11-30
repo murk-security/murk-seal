@@ -1,0 +1,19 @@
+{
+  "description": "Form-encoded mass assignment: the recorded exploit is an urlencoded signup carrying role. strip_request_fields denies forbidden form fields before the upstream (also as ROLE, user[role], user.role); a normal signup passes byte-identical.",
+  "template": "strip_request_fields",
+  "params": {
+    "fields": [
+      "role"
+    ]
+  },
+  "routes": [
+    {
+      "methods": [
+        "POST"
+      ],
+      "path_prefix": "/signup",
+      "match": "segment"
+    }
+  ],
+  "expect": "pass"
+}

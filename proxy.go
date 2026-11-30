@@ -488,6 +488,27 @@ func (p *Proxy) Stats() ProxyStats {
 	}
 }
 
+// requestTrace lets the in-process proof runner (Prove) observe one request's decisions. It is
+// only ever attached by Prove via the request context; normal traffic never carries one.
+type requestTrace struct {
+	matched []string
+	fuel    int64
+}
+
+type requestTraceKey struct{}
+
+func traceOf(r *http.Request) *requestTrace {
+	t, _ := r.Context().Value(requestTraceKey{}).(*requestTrace)
+	return t
+}
+
+func (p *Proxy) noteFuel(r *http.Request, used int64) {
+	p.updatePeakFuel(used)
+	if t := traceOf(r); t != nil && used > t.fuel {
+		t.fuel = used
+	}
+}
+
 func (p *Proxy) updatePeakFuel(used int64) {
 	for {
 		cur := p.peakFuel.Load()
@@ -582,6 +603,11 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	normPath := CanonicalPath(r.URL.Path)
 	matched := p.matchingSeals(r.Method, normPath, now)
+	if t := traceOf(r); t != nil {
+		for _, s := range matched {
+			t.matched = append(t.matched, s.bundle.Manifest.ID)
+		}
+	}
 	if len(matched) == 0 {
 		// Unguarded route: stream transparently via httputil.ReverseProxy (WebSockets, SSE, large downloads).
 		p.rp.ServeHTTP(w, r)
@@ -674,7 +700,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			JWTClaims:  claims,
 		}
 		res, err := s.compiled.Eval(r.Context(), HookRequest, ec)
-		p.updatePeakFuel(res.FuelUsed)
+		p.noteFuel(r, res.FuelUsed)
 		if err != nil {
 			if res.FuelExhausted {
 				p.fuelTraps.Add(1)
@@ -823,7 +849,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			RespBody:    append([]byte(nil), respBody...),
 		}
 		res, err := s.compiled.Eval(r.Context(), HookResponse, ec)
-		p.updatePeakFuel(res.FuelUsed)
+		p.noteFuel(r, res.FuelUsed)
 		if err != nil {
 			if res.FuelExhausted {
 				p.fuelTraps.Add(1)

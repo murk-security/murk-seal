@@ -1,0 +1,19 @@
+{
+  "description": "Mass assignment: PATCH carrying role is neutralised (stripped before the upstream), the owner's normal profile edit passes byte-identical. Generated variants cover duplicate and \\u-escaped keys, text/plain, no Content-Type and form re-encoding.",
+  "template": "strip_request_fields",
+  "params": {
+    "fields": [
+      "role"
+    ]
+  },
+  "routes": [
+    {
+      "methods": [
+        "PATCH"
+      ],
+      "path_prefix": "/api/profile",
+      "match": "segment"
+    }
+  ],
+  "expect": "pass"
+}

@@ -1,0 +1,50 @@
+{
+  "format": "murk.seal.prove/v1",
+  "cases": [
+    {
+      "id": "exploit-git-config",
+      "kind": "exploit",
+      "request": {
+        "method": "GET",
+        "path": "/.git/config"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "text/plain"
+        },
+        "body": "[core]\n\trepositoryformatversion = 0\n"
+      }
+    },
+    {
+      "id": "scope-github-dir",
+      "kind": "scope",
+      "request": {
+        "method": "GET",
+        "path": "/.github/workflows/ci.yml"
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "Content-Type": "text/plain"
+        },
+        "body": "not found"
+      }
+    },
+    {
+      "id": "scope-gitignore",
+      "kind": "scope",
+      "request": {
+        "method": "GET",
+        "path": "/.gitignore"
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "Content-Type": "text/plain"
+        },
+        "body": "not found"
+      }
+    }
+  ]
+}

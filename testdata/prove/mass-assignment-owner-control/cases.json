@@ -1,0 +1,68 @@
+{
+  "format": "murk.seal.prove/v1",
+  "cases": [
+    {
+      "id": "exploit-role-admin",
+      "kind": "exploit",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/profile",
+        "body": "{\"name\":\"Alice\",\"role\":\"admin\"}",
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1X2FsaWNlIiwid3NfaWQiOiJ3c19hbGljZSJ9.-vHbcxTM8MFqDOIYqw7DWx_P5wyiRY0jJSO1RlY6Mas",
+          "Content-Type": "application/json"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"id\":\"u_1\",\"name\":\"Alice\",\"role\":\"user\"}"
+      },
+      "forbidden": {
+        "request": [
+          "role"
+        ]
+      }
+    },
+    {
+      "id": "owner-edit-name",
+      "kind": "benign",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/profile",
+        "body": "{\"name\":\"Alice B\"}",
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1X2FsaWNlIiwid3NfaWQiOiJ3c19hbGljZSJ9.-vHbcxTM8MFqDOIYqw7DWx_P5wyiRY0jJSO1RlY6Mas",
+          "Content-Type": "application/json"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"id\":\"u_1\",\"name\":\"Alice B\",\"role\":\"user\"}"
+      }
+    },
+    {
+      "id": "scope-get-profile",
+      "kind": "scope",
+      "request": {
+        "method": "GET",
+        "path": "/api/profile",
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1X2FsaWNlIiwid3NfaWQiOiJ3c19hbGljZSJ9.-vHbcxTM8MFqDOIYqw7DWx_P5wyiRY0jJSO1RlY6Mas"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"id\":\"u_1\",\"name\":\"Alice\",\"role\":\"user\"}"
+      }
+    }
+  ]
+}

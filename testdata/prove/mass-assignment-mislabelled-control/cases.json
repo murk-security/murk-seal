@@ -1,0 +1,54 @@
+{
+  "format": "murk.seal.prove/v1",
+  "cases": [
+    {
+      "id": "exploit-role-admin",
+      "kind": "exploit",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/profile",
+        "body": "{\"name\":\"Alice\",\"role\":\"admin\"}",
+        "headers": {
+          "Content-Type": "application/json"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"id\":\"u_1\",\"name\":\"Alice\",\"role\":\"user\"}"
+      },
+      "forbidden": {
+        "request": [
+          "role"
+        ]
+      }
+    },
+    {
+      "id": "control-as-exploit",
+      "kind": "exploit",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/profile",
+        "body": "{\"name\":\"Alice B\"}",
+        "headers": {
+          "Content-Type": "application/json"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"id\":\"u_1\",\"name\":\"Alice\",\"role\":\"user\"}"
+      },
+      "forbidden": {
+        "request": [
+          "role"
+        ]
+      },
+      "mutate": false
+    }
+  ]
+}
