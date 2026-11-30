@@ -46,6 +46,10 @@ func main() {
 		err = cmdEval(os.Args[2:])
 	case "demo":
 		err = cmdDemo(os.Args[2:])
+	case "bypass-token":
+		err = cmdBypassToken(os.Args[2:])
+	case "version", "--version", "-v":
+		err = cmdVersion(os.Args[2:])
 	default:
 		usage()
 		os.Exit(2)
@@ -68,7 +72,9 @@ func usage() {
   eval     replay JSON probe exchanges through a compiled .mseal in wazero
   push     push .mseal bundle to an OCI v1.1 registry
   pull     pull .mseal bundle from an OCI v1.1 registry
-  audit    verify hash-chained signed runtime ledger offline`)
+  audit    verify hash-chained signed runtime ledger offline
+  bypass-token  mint an expiring X-Murk-Seal-Bypass retest token
+  version  print the murk-seal version`)
 }
 
 func cmdKeygen(args []string) error {
@@ -271,13 +277,20 @@ func cmdProxy(args []string) error {
 	jwtCookies := fs.String("jwt-cookies", os.Getenv("MURK_SEAL_JWT_COOKIES"), "comma-separated JWT cookie names (default: session,token)")
 	trustedHdrs := fs.String("trusted-claim-header", os.Getenv("MURK_SEAL_TRUSTED_CLAIM_HEADERS"), "comma-separated claim=Header pairs from trusted upstream gateway (e.g. ws_id=X-Auth-Workspace)")
 	emitShadowHdr := fs.Bool("emit-shadow-header", false, "DEV/STAGING ONLY: emit X-Murk-Seal-Shadow response header on shadow hits (off by default)")
-	bypassSecret := fs.String("bypass-secret", os.Getenv("MURK_SEAL_BYPASS_SECRET"), "HMAC bypass secret for murk_retest")
+	bypassSecret := fs.String("bypass-secret", os.Getenv("MURK_SEAL_BYPASS_SECRET"), "HMAC bypass secret for retests (prefer --bypass-secret-file: argv is visible in ps)")
+	bypassSecretFile := fs.String("bypass-secret-file", os.Getenv("MURK_SEAL_BYPASS_SECRET_FILE"), "file holding the HMAC bypass secret (surrounding whitespace trimmed)")
+	bypassAudience := fs.String("bypass-audience", os.Getenv("MURK_SEAL_BYPASS_AUDIENCE"), "require bypass tokens to carry aud=<value> in their scope")
+	bypassLegacy := fs.Bool("bypass-allow-legacy-tokens", false, "accept v0.1 bypass tokens without :exp= and lift the 24h exp cap (not recommended)")
 	ledgerPath := fs.String("ledger", "", "optional audit ledger JSONL path")
 	ledgerKeyPath := fs.String("ledger-key", "", "runtime Ed25519 .key for signing audit ledger")
 	_ = fs.Parse(args)
 
 	if *upstreamStr == "" || *bundlePath == "" {
 		return errors.New("--upstream and --bundle required")
+	}
+	secret, err := resolveBypassSecret(fs, *bypassSecret, *bypassSecretFile)
+	if err != nil {
+		return err
 	}
 	up, err := url.Parse(*upstreamStr)
 	if err != nil {
@@ -290,7 +303,9 @@ func cmdProxy(args []string) error {
 		JWTCookieNames:      splitCSV(*jwtCookies),
 		TrustedClaimHeaders: parseClaimHeaders(*trustedHdrs),
 		EmitShadowHeader:    *emitShadowHdr,
-		BypassSecret:        []byte(*bypassSecret),
+		BypassSecret:        secret,
+		BypassAudience:      *bypassAudience,
+		BypassAllowLegacy:   *bypassLegacy,
 	}
 	if *jwtJWKS != "" {
 		jwks := seal.NewJWKSCache(*jwtJWKS, nil)
@@ -617,6 +632,99 @@ func cmdEval(args []string) error {
 		results = append(results, out)
 	}
 	return printJSON(results)
+}
+
+// resolveBypassSecret returns the bypass secret from --bypass-secret-file (preferred, so it
+// is not visible in ps) or --bypass-secret / $MURK_SEAL_BYPASS_SECRET. Setting both the file
+// and an explicit --bypass-secret flag is an error.
+func resolveBypassSecret(fs *flag.FlagSet, inline, file string) ([]byte, error) {
+	if file == "" {
+		return []byte(inline), nil
+	}
+	explicit := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "bypass-secret" {
+			explicit = true
+		}
+	})
+	if explicit {
+		return nil, errors.New("use either --bypass-secret or --bypass-secret-file, not both")
+	}
+	return readSecretFile(file)
+}
+
+func readSecretFile(path string) ([]byte, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("bypass secret file: %w", err)
+	}
+	if fi.Mode().Perm()&0o077 != 0 {
+		fmt.Fprintf(os.Stderr, "murk-seal: warning: %s is readable by group/others (chmod 600 recommended)\n", path)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("bypass secret file: %w", err)
+	}
+	sec := strings.TrimSpace(string(raw))
+	if sec == "" {
+		return nil, fmt.Errorf("bypass secret file %s is empty", path)
+	}
+	return []byte(sec), nil
+}
+
+func cmdBypassToken(args []string) error {
+	fs := flag.NewFlagSet("bypass-token", flag.ExitOnError)
+	secretInline := fs.String("secret", os.Getenv("MURK_SEAL_BYPASS_SECRET"), "HMAC bypass secret (prefer --secret-file)")
+	secretFile := fs.String("secret-file", "", "file holding the HMAC bypass secret")
+	scope := fs.String("scope", "", "token scope, e.g. run:<run-id> (must not contain exp=/aud= components)")
+	aud := fs.String("aud", "", "optional audience bound into the scope as aud=<value>")
+	ttl := fs.Duration("ttl", time.Hour, "token lifetime (max 24h)")
+	_ = fs.Parse(args)
+	if strings.TrimSpace(*scope) == "" {
+		return errors.New("--scope required")
+	}
+	for _, part := range strings.Split(*scope, ":") {
+		if strings.HasPrefix(part, "exp=") || strings.HasPrefix(part, "aud=") {
+			return errors.New("--scope must not contain exp= or aud= components (use --ttl / --aud)")
+		}
+	}
+	if *ttl <= 0 || *ttl > seal.MaxBypassTokenTTL {
+		return fmt.Errorf("--ttl must be in (0, %s]", seal.MaxBypassTokenTTL)
+	}
+	var secret []byte
+	if *secretFile != "" {
+		s, err := readSecretFile(*secretFile)
+		if err != nil {
+			return err
+		}
+		secret = s
+	} else {
+		secret = []byte(*secretInline)
+	}
+	if len(secret) == 0 {
+		return errors.New("--secret-file (or --secret / $MURK_SEAL_BYPASS_SECRET) required")
+	}
+	sc := *scope
+	if *aud != "" {
+		sc += ":aud=" + *aud
+	}
+	fmt.Println(seal.SignBypassTokenWithExpiry(secret, sc, time.Now().Add(*ttl)))
+	return nil
+}
+
+func cmdVersion(args []string) error {
+	fs := flag.NewFlagSet("version", flag.ExitOnError)
+	asJSON := fs.Bool("json", false, "machine-readable output")
+	_ = fs.Parse(args)
+	if !*asJSON {
+		fmt.Printf("murk-seal %s\n", seal.Version)
+		return nil
+	}
+	return printJSON(map[string]any{
+		"version":        seal.Version,
+		"bundle_version": seal.BundleVersion,
+		"features":       seal.Features(),
+	})
 }
 
 func parseRoutes(spec string) []seal.RouteRule {

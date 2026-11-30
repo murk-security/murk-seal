@@ -12,7 +12,7 @@ builds:
     flags:
       - -trimpath
     ldflags:
-      - -s -w
+      - -s -w -X github.com/murk-security/murk-seal.Version={{ .Version }}
     goos:
       - linux
       - darwin

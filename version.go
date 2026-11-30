@@ -1,0 +1,14 @@
+package seal
+
+// Version is the murk-seal release version. Release builds may stamp it with
+// -ldflags "-X github.com/murk-security/murk-seal.Version=<version>".
+var Version = "0.2.0"
+
+// Features lists capabilities a caller (e.g. an automated runner) can check for before
+// relying on them. Entries are only ever added within a major version.
+func Features() []string {
+	return []string{
+		"bypass-exp", // bypass tokens must carry :exp= (<=24h) unless legacy is allowed
+		"bypass-aud", // optional --bypass-audience; X-Murk-Seal-Bypass-Rejected / -Version headers
+	}
+}

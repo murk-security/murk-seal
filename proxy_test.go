@@ -386,7 +386,7 @@ pub extern "C" fn on_request() -> i32 {
 	}
 	rValid, _ := http.NewRequest("GET", proxyBaseURL+"/api/invoices/inv_200", nil)
 	rValid.Header.Set("Authorization", "Bearer "+aliceJWT)
-	rValid.Header.Set(BypassHeader, SignBypassToken(bypassSecret, "retest-run-42"))
+	rValid.Header.Set(BypassHeader, SignBypassTokenWithExpiry(bypassSecret, "retest-run-42", time.Now().Add(10*time.Minute)))
 	resValid, _ := proxyClient.Do(rValid)
 	resValid.Body.Close()
 	if resValid.StatusCode != 200 || resValid.Header.Get("X-Murk-Seal-Bypassed") != "1" {

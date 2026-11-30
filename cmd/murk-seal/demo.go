@@ -225,7 +225,7 @@ func runDemo(out demoPrinter) error {
 	}
 	out.printf("      %-48s %s\n", "forged X-Murk-Seal-Bypass", out.red("404 BLOCKED"))
 
-	validTok := seal.SignBypassToken(bypassSecret, "retest-demo")
+	validTok := seal.SignBypassTokenWithExpiry(bypassSecret, "retest-demo", time.Now().Add(10*time.Minute))
 	st5b, _, hdr5b, _, err := demoGet(client, proxyBase+"/api/invoices/inv_200", aliceJWT, validTok)
 	if err != nil {
 		return err

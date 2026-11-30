@@ -24,7 +24,17 @@ import (
 	"time"
 )
 
-const BypassHeader = "X-Murk-Seal-Bypass"
+// Request header carrying a retest bypass token, and the response headers ("signals") the
+// proxy emits so a retest can tell a seal decision, a bypass and a plain upstream response apart.
+const (
+	BypassHeader         = "X-Murk-Seal-Bypass"          // request: HMAC bypass token (never forwarded upstream)
+	HeaderSeal           = "X-Murk-Seal"                 // response: a seal denied this request (<seal id> or "*")
+	HeaderMutated        = "X-Murk-Seal-Mutated"         // response: enforcing seal(s) rewrote the request/response (<ids>)
+	HeaderBypassed       = "X-Murk-Seal-Bypassed"        // response: "1" when a bypass token was honoured
+	HeaderBypassRejected = "X-Murk-Seal-Bypass-Rejected" // response: expired | invalid | unconfigured
+	HeaderVersion        = "X-Murk-Seal-Version"         // response: proxy version, on bypassed responses only
+	HeaderShadow         = "X-Murk-Seal-Shadow"          // response: opt-in debug header listing shadow hits
+)
 
 // ProxyConfig configures the live Murk Seal HTTP reverse proxy.
 type ProxyConfig struct {
@@ -37,6 +47,8 @@ type ProxyConfig struct {
 	JWTCookieNames      []string                               // cookie names checked for JWTs (default: ["session", "token"])
 	TrustedClaimHeaders map[string]string                      // optional claim -> trusted upstream header (e.g. "ws_id": "X-Auth-Workspace")
 	BypassSecret        []byte                                 // HMAC key authenticating X-Murk-Seal-Bypass for retesting
+	BypassAudience      string                                 // optional: tokens must carry ":aud=<BypassAudience>"
+	BypassAllowLegacy   bool                                   // accept v0.1 tokens without ":exp=" (and lift the 24h cap)
 	EmitShadowHeader    bool                                   // opt-in debug header X-Murk-Seal-Shadow (OFF by default in prod to avoid leaking unblocked vuln IDs)
 	Ledger              *Ledger
 	Limits              Limits
@@ -55,6 +67,7 @@ type ProxyStats struct {
 	EnforceBlocks int64    `json:"enforce_blocks"`
 	Mutations     int64    `json:"mutations"`
 	Bypassed      int64    `json:"bypassed"`
+	BypassRejects int64    `json:"bypass_rejected"`
 	FuelTraps     int64    `json:"fuel_traps"`
 	PeakFuel      int64    `json:"peak_fuel"`
 	ActiveSeals   []string `json:"active_seals"`
@@ -78,6 +91,7 @@ type Proxy struct {
 	enforceBlocks atomic.Int64
 	mutations     atomic.Int64
 	bypassed      atomic.Int64
+	bypassRejects atomic.Int64
 	fuelTraps     atomic.Int64
 	peakFuel      atomic.Int64
 }
@@ -285,6 +299,7 @@ func (p *Proxy) Stats() ProxyStats {
 		EnforceBlocks: p.enforceBlocks.Load(),
 		Mutations:     p.mutations.Load(),
 		Bypassed:      p.bypassed.Load(),
+		BypassRejects: p.bypassRejects.Load(),
 		FuelTraps:     p.fuelTraps.Load(),
 		PeakFuel:      p.peakFuel.Load(),
 		ActiveSeals:   ids,
@@ -365,15 +380,22 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.requests.Add(1)
 	now := time.Now()
 
-	// Authenticated bypass for permanent-fix retest verification (fail-closed).
+	// Authenticated bypass for permanent-fix retest verification (fail-closed): a rejected
+	// token is reported in X-Murk-Seal-Bypass-Rejected and the request is sealed as usual.
 	if tok := r.Header.Get(BypassHeader); tok != "" {
-		if scope, ok := VerifyBypassToken(p.cfg.BypassSecret, tok); ok {
+		pol := BypassPolicy{Secret: p.cfg.BypassSecret, Audience: p.cfg.BypassAudience, AllowLegacy: p.cfg.BypassAllowLegacy}
+		scope, reject := pol.Verify(tok, now)
+		if reject == "" {
 			p.bypassed.Add(1)
 			_, _ = p.cfg.Ledger.Append("bypass", "*", "", "", "scope="+scope+" path="+r.URL.Path)
-			w.Header().Set("X-Murk-Seal-Bypassed", "1")
+			w.Header().Set(HeaderBypassed, "1")
+			w.Header().Set(HeaderVersion, Version)
 			p.rp.ServeHTTP(w, r)
 			return
 		}
+		p.bypassRejects.Add(1)
+		_, _ = p.cfg.Ledger.Append("bypass_reject", "*", "", "", "reason="+reject+" path="+r.URL.Path)
+		w.Header().Set(HeaderBypassRejected, reject)
 	}
 
 	normPath := CanonicalPath(r.URL.Path)

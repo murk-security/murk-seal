@@ -17,7 +17,7 @@ import (
 type LedgerEntry struct {
 	Seq        uint64    `json:"seq"`
 	Time       time.Time `json:"ts"`
-	Event      string    `json:"event"` // load | shadow_hit | enforce_block | fuel_trap | bypass | retire | reject
+	Event      string    `json:"event"` // load | unload | shadow_hit | shadow_skip | enforce_block | fuel_trap | bypass | bypass_reject | retire | reject
 	SealID     string    `json:"seal_id"`
 	FindingID  string    `json:"finding_id,omitempty"`
 	WasmSHA256 string    `json:"wasm_sha256,omitempty"`

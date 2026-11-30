@@ -620,27 +620,131 @@ func VerifyHS256JWT(token string, secret []byte) (map[string]any, bool) {
 	return JWTVerifier{HS256Secret: secret}.Verify(token, time.Now())
 }
 
-// SignBypassToken mints an HMAC capability token authorizing murk_retest to bypass seals
-// during permanent-fix verification (fail-closed: requires a configured secret).
+// Bypass-token rejection reasons, surfaced to the caller in the
+// X-Murk-Seal-Bypass-Rejected response header.
+const (
+	BypassRejectExpired      = "expired"      // valid HMAC, but now > exp
+	BypassRejectInvalid      = "invalid"      // bad HMAC, malformed, missing/too-distant exp, or audience mismatch
+	BypassRejectUnconfigured = "unconfigured" // the proxy has no bypass secret configured
+)
+
+// MaxBypassTokenTTL is the furthest in the future a token's exp may lie (v0.2+ default policy).
+const MaxBypassTokenTTL = 24 * time.Hour
+
+// SignBypassToken mints an HMAC capability token "<scope>:<hex hmac>" authorizing a retest to
+// bypass seals. Since v0.2 the default verifier rejects tokens whose scope carries no
+// ":exp=<unix>" component; use SignBypassTokenWithExpiry unless the proxy runs with
+// --bypass-allow-legacy-tokens.
 func SignBypassToken(secret []byte, scope string) string {
 	mac := hmac.New(sha256.New, secret)
 	mac.Write([]byte("murk-seal-bypass:" + scope))
 	return scope + ":" + hex.EncodeToString(mac.Sum(nil))
 }
 
-// VerifyBypassToken verifies a token minted by SignBypassToken in constant time.
-func VerifyBypassToken(secret []byte, token string) (string, bool) {
-	if len(secret) == 0 {
-		return "", false
+// SignBypassTokenWithExpiry mints an expiry-bound bypass token "<scope>:exp=<unix>:<hmac>".
+// An audience is bound by including an "aud=<x>" component in scope, e.g.
+// "run:r-123:aud=app-42".
+func SignBypassTokenWithExpiry(secret []byte, scope string, expiresAt time.Time) string {
+	return SignBypassToken(secret, scope+":exp="+strconv.FormatInt(expiresAt.UTC().Unix(), 10))
+}
+
+// BypassPolicy decides whether a presented X-Murk-Seal-Bypass token is honoured.
+//
+// Default (v0.2) rules: the HMAC must verify; the scope must carry exactly one
+// ":exp=<unix>" component with now <= exp <= now+MaxTTL; if Audience is set the scope
+// must carry exactly ":aud=<Audience>". AllowLegacy restores v0.1 acceptance of tokens
+// without exp and lifts the MaxTTL cap (a present exp is still enforced).
+type BypassPolicy struct {
+	Secret      []byte
+	Audience    string
+	AllowLegacy bool
+	MaxTTL      time.Duration // 0 => MaxBypassTokenTTL
+}
+
+// Verify returns the token's scope, or a non-empty rejection reason
+// (BypassRejectExpired / BypassRejectInvalid / BypassRejectUnconfigured).
+func (pol BypassPolicy) Verify(token string, now time.Time) (scope string, reject string) {
+	if len(pol.Secret) == 0 {
+		return "", BypassRejectUnconfigured
 	}
 	i := strings.LastIndexByte(token, ':')
 	if i <= 0 || i+1 >= len(token) {
-		return "", false
+		return "", BypassRejectInvalid
 	}
-	scope := token[:i]
-	want := SignBypassToken(secret, scope)
+	scope = token[:i]
+	want := SignBypassToken(pol.Secret, scope)
 	if !hmac.Equal([]byte(want), []byte(token)) {
-		return "", false
+		return "", BypassRejectInvalid
 	}
-	return scope, true
+	var expStr, aud string
+	nExp, nAud := 0, 0
+	for _, part := range strings.Split(scope, ":") {
+		switch {
+		case strings.HasPrefix(part, "exp="):
+			nExp++
+			expStr = part[len("exp="):]
+		case strings.HasPrefix(part, "aud="):
+			nAud++
+			aud = part[len("aud="):]
+		}
+	}
+	if nExp > 1 || nAud > 1 {
+		return "", BypassRejectInvalid // ambiguous scope
+	}
+	if nExp == 0 {
+		if !pol.AllowLegacy {
+			return "", BypassRejectInvalid // v0.2: tokens must expire
+		}
+	} else {
+		exp, ok := parseUnixSeconds(expStr)
+		if !ok {
+			return "", BypassRejectInvalid
+		}
+		nowUnix := now.UTC().Unix()
+		if nowUnix > exp {
+			return "", BypassRejectExpired
+		}
+		maxTTL := pol.MaxTTL
+		if maxTTL <= 0 {
+			maxTTL = MaxBypassTokenTTL
+		}
+		if !pol.AllowLegacy && exp-nowUnix > int64(maxTTL/time.Second) {
+			return "", BypassRejectInvalid // too long-lived
+		}
+	}
+	if pol.Audience != "" && (nAud != 1 || aud != pol.Audience) {
+		return "", BypassRejectInvalid
+	}
+	return scope, ""
+}
+
+func parseUnixSeconds(s string) (int64, bool) {
+	if s == "" || len(s) > 12 {
+		return 0, false
+	}
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+	}
+	v, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || v <= 0 {
+		return 0, false
+	}
+	return v, true
+}
+
+// VerifyBypassToken verifies a token with the default v0.2 policy (exp required, <= 24h)
+// at time.Now(). It returns the token's scope.
+func VerifyBypassToken(secret []byte, token string) (string, bool) {
+	return VerifyBypassTokenAt(secret, token, time.Now())
+}
+
+// VerifyBypassTokenAt verifies a token with the default v0.2 policy at now
+// (deterministic testing). Tokens without ":exp=<unix>", with exp in the past, or with
+// exp more than 24h ahead are rejected; use BypassPolicy{AllowLegacy: true} for v0.1
+// semantics.
+func VerifyBypassTokenAt(secret []byte, token string, now time.Time) (string, bool) {
+	scope, reject := BypassPolicy{Secret: secret}.Verify(token, now)
+	return scope, reject == ""
 }
