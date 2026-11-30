@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -46,6 +47,8 @@ func main() {
 		err = cmdEval(os.Args[2:])
 	case "demo":
 		err = cmdDemo(os.Args[2:])
+	case "template":
+		err = cmdTemplate(os.Args[2:])
 	case "bypass-token":
 		err = cmdBypassToken(os.Args[2:])
 	case "version", "--version", "-v":
@@ -73,6 +76,7 @@ func usage() {
   push     push .mseal bundle to an OCI v1.1 registry
   pull     pull .mseal bundle from an OCI v1.1 registry
   audit    verify hash-chained signed runtime ledger offline
+  template prebuilt guards: list | build (params -> unsigned shadow .mseal) | verify | rebuild
   bypass-token  mint an expiring X-Murk-Seal-Bypass retest token
   version  print the murk-seal version`)
 }
@@ -811,6 +815,8 @@ func parseClaimHeaders(spec string) map[string]string {
 	}
 	return out
 }
+
+func bytesReader(b []byte) *bytes.Reader { return bytes.NewReader(b) }
 
 func printJSON(v any) error {
 	enc := json.NewEncoder(os.Stdout)

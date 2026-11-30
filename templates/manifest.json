@@ -1,0 +1,84 @@
+{
+  "format": "murk.seal.templates/v1",
+  "rustc": "rustc 1.76.0 (07dca489a 2024-02-04)",
+  "rustc_flags": [
+    "--edition=2021",
+    "--target=wasm32-unknown-unknown",
+    "--crate-type=cdylib",
+    "-C",
+    "opt-level=z",
+    "-C",
+    "panic=abort",
+    "-C",
+    "strip=symbols",
+    "-C",
+    "lto=fat",
+    "-C",
+    "codegen-units=1",
+    "-C",
+    "link-arg=-zstack-size=32768",
+    "-C",
+    "link-arg=--initial-memory=131072",
+    "-C",
+    "link-arg=--max-memory=262144"
+  ],
+  "param_magic": "MURK-SEAL-PARAM1",
+  "param_cap": 1024,
+  "templates": [
+    {
+      "name": "block_header",
+      "version": 1,
+      "phase": "request",
+      "param_kind": "headers",
+      "description": "Deny requests carrying the given headers (also with '-' and '_' swapped).",
+      "source_sha256": "ae0fae720a4d83db972a5de456dd79bbe29a5b1a08d959bb0973bfae55de635b",
+      "build_source_sha256": "ac89121c52fb563966e5c862d7aaa686a1a82d8fd74ff66f4c7f819959f0ae5c",
+      "wasm_sha256": "1868955d54a371047df585a3cbfa36f9fe32152ac1842ff3f98f11702fc82b77",
+      "wasm_bytes": 2916
+    },
+    {
+      "name": "block_route",
+      "version": 1,
+      "phase": "request",
+      "param_kind": "paths",
+      "description": "Deny every request under the given path prefixes (segment boundary, case-insensitive, ;params and dot-segment tricks resolved).",
+      "source_sha256": "f74f6f49927587572af83077c73f1129f065ca3536502e4eb647396c9770f1fe",
+      "build_source_sha256": "ea3ab217b1d0ed9c618f56ad8a25b559d07bcdfed2625d4f953ea1826423b294",
+      "wasm_sha256": "616c8a6ab9873a7cf47757673f4aaad32365422a51646c05cec4619751954ae1",
+      "wasm_bytes": 3784
+    },
+    {
+      "name": "block_ssrf_url",
+      "version": 1,
+      "phase": "request",
+      "param_kind": "locators",
+      "description": "Deny requests whose URL field (JSON, query, form or header) targets loopback, private, link-local/IMDS, metadata or otherwise non-public destinations.",
+      "source_sha256": "b9ca02c0c7570dc505528c3c5420130d0907c745305775a3444ffd8ab3691e1b",
+      "build_source_sha256": "34b0884f0419350c8c384be05e2c58f27e08e0806822f2e9a3e41415de2dc664",
+      "wasm_sha256": "703cc2ca59f635225392c655c3407ed7e115899813d18c3f539ae29397e3426b",
+      "wasm_bytes": 5142
+    },
+    {
+      "name": "strip_request_fields",
+      "version": 1,
+      "phase": "request",
+      "param_kind": "fields",
+      "description": "Remove JSON fields from request bodies (duplicate and \\u-escaped keys included); deny form/other bodies that carry them.",
+      "source_sha256": "3678232d39227bc33633e84036aa1f28c28604f714816d30ac21d76cb2223cda",
+      "build_source_sha256": "694e80c254d6f764ecca0c320b91a5834627946aa4f021a1db926c9405e05a0b",
+      "wasm_sha256": "eec04576a2fbd518207f69ba73a193d651e2f22a602cefa4814d14f571461f87",
+      "wasm_bytes": 5362
+    },
+    {
+      "name": "strip_response_fields",
+      "version": 1,
+      "phase": "response",
+      "param_kind": "fields",
+      "description": "Remove JSON fields (dot-paths, [*] for arrays) from responses; deny non-JSON responses that contain them.",
+      "source_sha256": "97ec2d2598db073b3994a0e2f67a78202bce44c68d6d71c21e63812854122a1a",
+      "build_source_sha256": "44c52e3ccb805cabc4d92d5218da4d059b98b7240c92f7285b6a3835f982039f",
+      "wasm_sha256": "964db42766b22d7ecfe91b53d95767ef20711812712dc225e2cd95593de41c7c",
+      "wasm_bytes": 3887
+    }
+  ]
+}

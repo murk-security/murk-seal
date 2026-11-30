@@ -13,5 +13,6 @@ func Features() []string {
 		"bypass-aud",    // optional --bypass-audience; X-Murk-Seal-Bypass-Rejected / -Version headers
 		"reload-unload", // SIGHUP in directory mode unloads seals whose .mseal is gone
 		"route-segment", // RouteRule.match = "segment"
+		"templates",     // murk-seal template list|build|verify (prebuilt, parameterised guards)
 	}
 }

@@ -37,3 +37,26 @@ jobs:
           GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /dev/null ./cmd/murk-seal
           GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /dev/null ./cmd/murk-seal
           GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /dev/null ./cmd/murk-seal
+
+  templates:
+    # Rebuild the prebuilt guard templates with the pinned toolchain and require the
+    # committed templates/wasm/*.wasm + manifest.json to be byte-identical.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+      - name: Install pinned Rust 1.76.0 + wasm32
+        run: |
+          rustup toolchain install 1.76.0 --profile minimal --target wasm32-unknown-unknown
+          rustup default 1.76.0
+          rustc --version
+      - name: Rebuild templates and compare with committed artifacts
+        run: |
+          go run ./cmd/murk-seal template rebuild
+          go run ./cmd/murk-seal template rebuild --write templates
+          git diff --exit-code -- templates/
+      - name: Template golden hashes + reproduction test
+        run: go test -run 'Template' -v .
+
