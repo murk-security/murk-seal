@@ -20,7 +20,8 @@ and adds a proof that runs through the real proxy code path. The bundle format i
   | `X-Murk-Seal-Version` | proxy version, e.g. `0.2.0` | on bypassed responses only, so only the token holder learns it. |
 
   Enforced rewrites and the fail-closed paths are also written to the ledger
-  (`enforce_mutate`, `enforce_block`), as are rejected tokens (`bypass_reject`).
+  (`enforce_mutate`, `enforce_block`), as are expired tokens (`bypass_reject`); every rejection
+  is counted in `/stats` (`bypass_rejected`).
 - **Prebuilt templates** (`murk-seal template list | build | verify | rebuild`): five guards
   (`strip_response_fields`, `strip_request_fields`, `block_ssrf_url`, `block_route`,
   `block_header`) compiled once with a pinned toolchain, embedded in the binary and published
@@ -33,7 +34,8 @@ and adds a proof that runs through the real proxy code path. The bundle format i
   cases through the real `Proxy.ServeHTTP` in-process (stub upstream, no sockets), generates
   bypass variants from each recorded exploit, and exits non-zero unless every case passes.
   Emits a `ProofReceipt` plus a deterministic transcript whose sha256 the receipt carries;
-  `--out-bundle` embeds the receipt. Case format: `murk.seal.prove/v1` (see
+  `--out-bundle` embeds the receipt. Exit status: 0 = every case passed, 3 = the proof ran and
+  failed (result JSON on stdout), 1 = unusable input. Case format: `murk.seal.prove/v1` (see
   [`testdata/prove`](testdata/prove)).
 - **Segment route matching**: `RouteRule.match: "segment"` is a case-folded prefix on a
   path-segment boundary that ignores `;params`, so `/api/users` covers `/api/users/u_1` and

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -87,7 +88,8 @@ func TestTemplateBuildProveVerifySignFlow(t *testing.T) {
 	}
 	badOut := filepath.Join(dir, "bad-proven.mseal")
 	err = cmdProve([]string{"--bundle", bad, "--cases", filepath.Join(fixture, "defect1-array-response-leaks", "cases.json"), "--out-bundle", badOut})
-	if err == nil || !strings.Contains(err.Error(), "proof failed") || !strings.Contains(err.Error(), "exploit-list") {
+	var pf *proofFailedError
+	if !errors.As(err, &pf) || !strings.Contains(err.Error(), "exploit-list") {
 		t.Fatalf("defect fixture: %v", err)
 	}
 	if _, statErr := os.Stat(badOut); statErr == nil {

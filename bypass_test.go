@@ -238,3 +238,33 @@ func TestProxyBypassAudienceAndLegacy(t *testing.T) {
 	check(pl, SignBypassToken(secret, "retest-run-legacy"), 200, "")
 	check(pl, SignBypassTokenWithExpiry(secret, "run:r1", time.Now().Add(-time.Minute)), 404, BypassRejectExpired)
 }
+
+// TestBypassRejectLedgerPolicy: junk tokens (anyone can send them on any route) never cause a
+// ledger write; an expired, once-valid token does.
+func TestBypassRejectLedgerPolicy(t *testing.T) {
+	secret := []byte("retest-secret")
+	_, rtPriv, _ := GenerateKeypair()
+	ledgerPath := filepath.Join(t.TempDir(), "l.jsonl")
+	ledger, err := OpenLedger(ledgerPath, rtPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _, _ := newIDORProxy(t, ProxyConfig{BypassSecret: secret, Ledger: ledger})
+	send := func(tok string) {
+		r := httptest.NewRequest("GET", "http://proxy.internal/anything", nil)
+		r.Header.Set(BypassHeader, tok)
+		p.ServeHTTP(httptest.NewRecorder(), r)
+	}
+	for i := 0; i < 20; i++ {
+		send("junk:deadbeef")
+	}
+	send(SignBypassToken(secret, "run:no-exp"))
+	send(SignBypassTokenWithExpiry(secret, "run:r1", time.Now().Add(-time.Minute)))
+	evs := ledgerEvents(t, ledgerPath)
+	if n := countEvents(evs, "bypass_reject", ""); n != 1 {
+		t.Fatalf("want exactly 1 bypass_reject ledger entry (the expired token), got %d", n)
+	}
+	if st := p.Stats(); st.BypassRejects != 22 {
+		t.Fatalf("all rejects must be counted: %d", st.BypassRejects)
+	}
+}

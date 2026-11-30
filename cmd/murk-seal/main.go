@@ -62,6 +62,10 @@ func main() {
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "murk-seal: %v\n", err)
+		var pf *proofFailedError
+		if errors.As(err, &pf) {
+			os.Exit(exitProofFailed)
+		}
 		os.Exit(1)
 	}
 }

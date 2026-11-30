@@ -597,7 +597,11 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p.bypassRejects.Add(1)
-		_, _ = p.cfg.Ledger.Append("bypass_reject", "*", "", "", "reason="+reject+" path="+r.URL.Path)
+		if reject == BypassRejectExpired {
+			// Only a once-valid token is worth a ledger entry; junk tokens (which anyone can
+			// send on any route) are counted in /stats but never cause a ledger write.
+			_, _ = p.cfg.Ledger.Append("bypass_reject", "*", "", "", "reason=expired path="+r.URL.Path)
+		}
 		w.Header().Set(HeaderBypassRejected, reject)
 	}
 
