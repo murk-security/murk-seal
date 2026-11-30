@@ -324,7 +324,7 @@ func TestTemplateStripRequestFields(t *testing.T) {
 	}{
 		{"json", "application/json", `{"name":"a","role":"admin"}`, 200, "role"},
 		{"json dup key", "application/json", `{"name":"a","role":"user","role":"admin"}`, 200, "role"},
-		{"json unicode key", "application/json", `{"name":"a","role":"admin"}`, 200, "admin"},
+		{"json unicode key", "application/json", `{"name":"a","\u0072ole":"admin"}`, 200, "admin"},
 		{"json as text/plain", "text/plain", `{"name":"a","role":"admin"}`, 200, "role"},
 		{"json no content-type", "", `{"name":"a","is_admin":true}`, 200, "is_admin"},
 		{"form", "application/x-www-form-urlencoded", "name=a&role=admin", 403, ""},
@@ -378,7 +378,7 @@ func TestTemplateBlockSSRFURL(t *testing.T) {
 		{"/api/webhooks/test", "application/json", `{"webhook_url":"http://good.example@127.0.0.1/"}`},
 		{"/api/webhooks/test", "application/json", `{"webhook_url":"file:///etc/passwd"}`},
 		{"/api/webhooks/test", "application/json", `{"webhook_url":"https://ok.example/","webhook_url":"http://localhost/"}`},
-		{"/api/webhooks/test", "application/json", `{"webhook_url":"http://10.0.0.1/"}`},
+		{"/api/webhooks/test", "application/json", `{"\u0077ebhook_url":"http://10.0.0.1/"}`},
 		{"/api/webhooks/test", "application/json", `{"hooks":[{"url":"https://ok.example/"},{"url":"http://192.168.1.1/"}]}`},
 		{"/api/webhooks/test", "application/x-www-form-urlencoded", "webhook_url=http%3A%2F%2F127.0.0.1%2F"},
 		{"/api/webhooks/test?url=https://ok.example/&url=http%3A%2F%2F127.0.0.1", "", ""},
