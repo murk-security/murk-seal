@@ -18,7 +18,7 @@ import (
 // every previously generated template bundle stops re-deriving: bump the template version.
 var goldenTemplateWasm = map[string]string{
 	"strip_response_fields": "964db42766b22d7ecfe91b53d95767ef20711812712dc225e2cd95593de41c7c",
-	"strip_request_fields":  "eec04576a2fbd518207f69ba73a193d651e2f22a602cefa4814d14f571461f87",
+	"strip_request_fields":  "5c55697e5e5dab36c26b62456039b1dc2464243a7830e2cc03b2bf31177a12cc",
 	"block_ssrf_url":        "703cc2ca59f635225392c655c3407ed7e115899813d18c3f539ae29397e3426b",
 	"block_route":           "616c8a6ab9873a7cf47757673f4aaad32365422a51646c05cec4619751954ae1",
 	"block_header":          "1868955d54a371047df585a3cbfa36f9fe32152ac1842ff3f98f11702fc82b77",
@@ -31,7 +31,7 @@ var goldenPatched = []struct {
 	sha    string
 }{
 	{"strip_response_fields", TemplateParams{Fields: []string{"password_hash", "[*].password_hash"}}, "90c2070b00c012d2c03df8e27a9e0a266336a9a028629297a0419f8eb3d68073"},
-	{"strip_request_fields", TemplateParams{Fields: []string{"role", "is_admin"}}, "c301c69d7938e92d565bc3363dd44f3c8f9118cf6e147ff26b54eb9ce3eaa0ea"},
+	{"strip_request_fields", TemplateParams{Fields: []string{"role", "is_admin"}}, "cf50d63d645f9bcd8c4e75cdeb0ceb56bb5bc1d5c3c69be00a149f5e38d37962"},
 	{"block_ssrf_url", TemplateParams{Locators: []string{"json:webhook_url", "query:url"}}, "ad93474081c6bbce4ed539ea6f3403b2b6518f9a60a3220b562b20846d1dcc4d"},
 	{"block_route", TemplateParams{Paths: []string{"/.git", "/.env"}}, "03b93d4655bdbd3f4dd008bb7a782b654ea10a814a75210891ff52388bf2865c"},
 	{"block_header", TemplateParams{Headers: []string{"x-middleware-subrequest"}}, "55defa638271413c09c914e7c74e389d6bca23d9f4db0f5b3a3d1ffe0bbd4d99"},
@@ -332,6 +332,7 @@ func TestTemplateStripRequestFields(t *testing.T) {
 		{"form bracket", "application/x-www-form-urlencoded", "user%5Brole%5D=admin", 403, ""},
 		{"form dot", "application/x-www-form-urlencoded", "user.is_admin=1", 403, ""},
 		{"form semicolon", "application/x-www-form-urlencoded", "name=a;role=admin", 403, ""},
+		{"form that is also a JSON string", "application/x-www-form-urlencoded", `"a&role=admin"`, 403, ""},
 		{"multipart", "multipart/form-data; boundary=x", "--x\r\nContent-Disposition: form-data; name=\"role\"\r\n\r\nadmin\r\n--x--", 403, ""},
 		{"xml", "application/xml", "<p><role>admin</role></p>", 403, ""},
 		{"oversized non-JSON", "text/plain", strings.Repeat("z", 17*1024), 403, ""},

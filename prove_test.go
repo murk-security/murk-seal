@@ -188,6 +188,7 @@ func TestProveForbiddenDetection(t *testing.T) {
 		{`{"name":"role"}`, "application/json", []string{"role"}, nil}, // values are not keys
 		{"name=a&user%5Brole%5D=admin", "application/x-www-form-urlencoded", []string{"role"}, []string{"role"}},
 		{"name=a&bio=role", "application/x-www-form-urlencoded", []string{"role"}, nil},
+		{`"a&role=admin"`, "application/x-www-form-urlencoded", []string{"role"}, []string{"role"}},
 		{"id,Password_Hash\n1,x", "text/csv", []string{"password_hash"}, []string{"password_hash"}},
 		{"", "application/json", []string{"role"}, nil},
 	}

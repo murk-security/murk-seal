@@ -48,6 +48,13 @@ func generateVariants(ex ProveCase) []expandedCase {
 		if seen[k] {
 			return
 		}
+		target := "http://" + proveHost + v.Request.Path
+		if v.Request.Query != "" {
+			target += "?" + v.Request.Query
+		}
+		if _, err := url.Parse(target); err != nil {
+			return // a generator artifact must never fail a proof
+		}
 		seen[k] = true
 		v.ID = ex.ID + "~" + name
 		v.Kind = ProveKindVariant

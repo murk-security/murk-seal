@@ -64,10 +64,10 @@
       "phase": "request",
       "param_kind": "fields",
       "description": "Remove JSON fields from request bodies (duplicate and \\u-escaped keys included); deny form/other bodies that carry them.",
-      "source_sha256": "3678232d39227bc33633e84036aa1f28c28604f714816d30ac21d76cb2223cda",
-      "build_source_sha256": "694e80c254d6f764ecca0c320b91a5834627946aa4f021a1db926c9405e05a0b",
-      "wasm_sha256": "eec04576a2fbd518207f69ba73a193d651e2f22a602cefa4814d14f571461f87",
-      "wasm_bytes": 5362
+      "source_sha256": "b51738ee8ddebf8c60b2145efba03a09462dfd2d9c35a2760bb1164c0e0bb022",
+      "build_source_sha256": "5ee3345991a7c8ec6a857425354b573bfef7ad9699841d95b1f4a3e3cfd9fb6a",
+      "wasm_sha256": "5c55697e5e5dab36c26b62456039b1dc2464243a7830e2cc03b2bf31177a12cc",
+      "wasm_bytes": 5380
     },
     {
       "name": "strip_response_fields",

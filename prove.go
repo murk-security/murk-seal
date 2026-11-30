@@ -675,6 +675,8 @@ func findForbidden(body []byte, contentType string, names []string) []string {
 	if len(body) == 0 || len(names) == 0 {
 		return nil
 	}
+	// Form parsers follow the Content-Type, whatever the body looks like.
+	form := strings.Contains(strings.ToLower(contentType), "application/x-www-form-urlencoded")
 	if root, err := parseJSONPreserving(body); err == nil && root != nil {
 		keys := map[string]bool{}
 		collectJSONKeys(root, keys)
@@ -684,9 +686,12 @@ func findForbidden(body []byte, contentType string, names []string) []string {
 				out = append(out, n)
 			}
 		}
-		return out
+		if form {
+			out = append(out, findForbiddenQuery(string(body), names)...)
+		}
+		return uniqSorted(out)
 	}
-	if strings.Contains(strings.ToLower(contentType), "application/x-www-form-urlencoded") {
+	if form {
 		return findForbiddenQuery(string(body), names)
 	}
 	lower := strings.ToLower(string(body))
