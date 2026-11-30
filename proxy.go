@@ -428,6 +428,9 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if len(reqBody) > maxBody {
 			if hasEnforceReq {
 				_ = r.Body.Close()
+				p.enforceBlocks.Add(1)
+				_, _ = p.cfg.Ledger.Append("enforce_block", "*", "", "", "oversized req body exceeded seal buffer limit: "+normPath)
+				w.Header().Set(HeaderSeal, "*")
 				http.Error(w, "request body exceeds seal buffer limit", http.StatusRequestEntityTooLarge)
 				return
 			}
@@ -454,6 +457,23 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	reqHeaders.Del(BypassHeader) // never leak bypass header upstream
 
 	var shadowIDs []string
+	// IDs of enforcing seals that rewrote the request or response; reported in
+	// X-Murk-Seal-Mutated on whatever response is finally written.
+	var mutatedIDs []string
+	markMutated := func(s *activeSeal, phase string) {
+		id := s.bundle.Manifest.ID
+		p.mutations.Add(1)
+		_, _ = p.cfg.Ledger.Append("enforce_mutate", id, s.bundle.Manifest.FindingID, s.bundle.Manifest.WasmSHA256,
+			fmt.Sprintf("%s %s %s", phase, r.Method, normPath))
+		for _, x := range mutatedIDs {
+			if x == id {
+				return
+			}
+		}
+		mutatedIDs = append(mutatedIDs, id)
+		sort.Strings(mutatedIDs)
+		w.Header().Set(HeaderMutated, strings.Join(mutatedIDs, ","))
+	}
 
 	// ── Request phase ──
 	for _, s := range matched {
@@ -481,7 +501,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if s.bundle.Manifest.Mode == "enforce" {
 				p.enforceBlocks.Add(1)
 				w.Header().Set("Content-Type", "application/json")
-				w.Header().Set("X-Murk-Seal", s.bundle.Manifest.ID)
+				w.Header().Set(HeaderSeal, s.bundle.Manifest.ID)
 				w.WriteHeader(http.StatusForbidden)
 				_, _ = w.Write(denyJSON("request blocked by security seal"))
 				return
@@ -500,22 +520,19 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = p.cfg.Ledger.Append("enforce_block", s.bundle.Manifest.ID, s.bundle.Manifest.FindingID, s.bundle.Manifest.WasmSHA256,
 				fmt.Sprintf("req %s %s -> %d %s", r.Method, normPath, ec.DenyStatus, ec.DenyReason))
 			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("X-Murk-Seal", s.bundle.Manifest.ID)
+			w.Header().Set(HeaderSeal, s.bundle.Manifest.ID)
 			w.WriteHeader(ec.DenyStatus)
 			_, _ = w.Write(denyJSON(ec.DenyReason))
 			return
 		}
 		if s.bundle.Manifest.Mode == "enforce" {
-			if ec.ReqBodyMutated {
+			changed := applyHeaderSets(reqHeaders, ec.SetReqHeaders)
+			if ec.ReqBodyMutated && !bytes.Equal(ec.ReqBody, reqBody) {
 				reqBody = ec.ReqBody
-				p.mutations.Add(1)
+				changed = true
 			}
-			for k, v := range ec.SetReqHeaders {
-				if v == "" {
-					reqHeaders.Del(k)
-				} else {
-					reqHeaders.Set(k, v)
-				}
+			if changed {
+				markMutated(s, "req")
 			}
 		} else if ec.ReqBodyMutated {
 			p.shadowHits.Add(1)
@@ -527,7 +544,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if !needRespHook {
 		if p.cfg.EmitShadowHeader && len(shadowIDs) > 0 {
-			w.Header().Set("X-Murk-Seal-Shadow", strings.Join(shadowIDs, ","))
+			w.Header().Set(HeaderShadow, strings.Join(shadowIDs, ","))
 		}
 		r2 := r.Clone(r.Context())
 		r2.Header = reqHeaders
@@ -561,6 +578,9 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		gr, gerr := gzip.NewReader(io.LimitReader(upResp.Body, int64(maxBody)+1))
 		if gerr != nil {
 			if hasEnforceResp {
+				p.enforceBlocks.Add(1)
+				_, _ = p.cfg.Ledger.Append("enforce_block", "*", "", "", "upstream gzip decode failed: "+normPath)
+				w.Header().Set(HeaderSeal, "*")
 				http.Error(w, "upstream gzip decode failed under security seal", http.StatusBadGateway)
 				return
 			}
@@ -573,8 +593,10 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		// Unsupported compression (e.g. br/zstd) cannot be inspected: fail-closed in enforce mode.
 		if hasEnforceResp {
+			p.enforceBlocks.Add(1)
 			_, _ = p.cfg.Ledger.Append("enforce_block", "*", "", "", "unsupported content-encoding: "+ce)
 			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set(HeaderSeal, "*")
 			w.WriteHeader(http.StatusBadGateway)
 			_, _ = w.Write(denyJSON("uninspectable response encoding blocked by security seal"))
 			return
@@ -583,8 +605,10 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if oversized {
 		if hasEnforceResp {
+			p.enforceBlocks.Add(1)
 			_, _ = p.cfg.Ledger.Append("enforce_block", "*", "", "", "oversized response body exceeded seal buffer limit")
 			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set(HeaderSeal, "*")
 			w.WriteHeader(http.StatusBadGateway)
 			_, _ = w.Write(denyJSON("oversized response blocked by security seal"))
 			return
@@ -626,7 +650,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if s.bundle.Manifest.Mode == "enforce" {
 				p.enforceBlocks.Add(1)
 				w.Header().Set("Content-Type", "application/json")
-				w.Header().Set("X-Murk-Seal", s.bundle.Manifest.ID)
+				w.Header().Set(HeaderSeal, s.bundle.Manifest.ID)
 				w.WriteHeader(http.StatusForbidden)
 				_, _ = w.Write(denyJSON("response blocked by security seal"))
 				return
@@ -645,22 +669,19 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = p.cfg.Ledger.Append("enforce_block", s.bundle.Manifest.ID, s.bundle.Manifest.FindingID, s.bundle.Manifest.WasmSHA256,
 				fmt.Sprintf("resp %s %s -> %d %s", r.Method, normPath, ec.DenyStatus, ec.DenyReason))
 			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("X-Murk-Seal", s.bundle.Manifest.ID)
+			w.Header().Set(HeaderSeal, s.bundle.Manifest.ID)
 			w.WriteHeader(ec.DenyStatus)
 			_, _ = w.Write(denyJSON(ec.DenyReason))
 			return
 		}
 		if s.bundle.Manifest.Mode == "enforce" {
-			if ec.RespBodyMutated {
+			changed := applyHeaderSets(respHeaders, ec.SetRespHeaders)
+			if ec.RespBodyMutated && !bytes.Equal(ec.RespBody, respBody) {
 				respBody = ec.RespBody
-				p.mutations.Add(1)
+				changed = true
 			}
-			for k, v := range ec.SetRespHeaders {
-				if v == "" {
-					respHeaders.Del(k)
-				} else {
-					respHeaders.Set(k, v)
-				}
+			if changed {
+				markMutated(s, "resp")
 			}
 		} else if ec.RespBodyMutated {
 			p.shadowHits.Add(1)
@@ -673,7 +694,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	copyHeaders(w.Header(), respHeaders)
 	w.Header().Del("Content-Length")
 	if p.cfg.EmitShadowHeader && len(shadowIDs) > 0 {
-		w.Header().Set("X-Murk-Seal-Shadow", strings.Join(shadowIDs, ","))
+		w.Header().Set(HeaderShadow, strings.Join(shadowIDs, ","))
 	}
 	w.WriteHeader(upResp.StatusCode)
 	_, _ = w.Write(respBody)
@@ -718,6 +739,27 @@ func (p *Proxy) doUpstream(r *http.Request, hdrs http.Header, body []byte) (*htt
 		outReq.Header.Set("X-Forwarded-Proto", "http")
 	}
 	return p.client.Do(outReq)
+}
+
+// applyHeaderSets applies a guard's set_header calls (empty value = delete) and reports
+// whether anything actually changed.
+func applyHeaderSets(dst http.Header, sets map[string]string) bool {
+	changed := false
+	for k, v := range sets {
+		if v == "" {
+			if _, ok := dst[http.CanonicalHeaderKey(k)]; ok {
+				dst.Del(k)
+				changed = true
+			}
+			continue
+		}
+		if vals := dst.Values(k); len(vals) == 1 && vals[0] == v {
+			continue
+		}
+		dst.Set(k, v)
+		changed = true
+	}
+	return changed
 }
 
 func copyHeaders(dst, src http.Header) {
