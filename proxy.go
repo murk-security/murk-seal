@@ -201,6 +201,9 @@ func decodeUnsignedDev(b *Bundle) ([]byte, error) {
 	if b.Version != BundleVersion {
 		return nil, errors.New("unsupported bundle version")
 	}
+	if err := validateRoutes(b.Manifest.Routes); err != nil {
+		return nil, err
+	}
 	decoded, err := base64.StdEncoding.DecodeString(b.WasmB64)
 	if err != nil {
 		return nil, err

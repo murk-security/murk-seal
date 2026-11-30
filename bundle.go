@@ -10,16 +10,77 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"strings"
 	"time"
 )
 
 const BundleVersion = "murk.seal/v1"
 
+// Route match modes.
+const (
+	// RouteMatchPrefix (the empty string, v0.1 behaviour) is a byte prefix on CanonicalPath.
+	// Because CanonicalPath strips a trailing slash, "/api/users/" also matches "/api/usersX".
+	RouteMatchPrefix = ""
+	// RouteMatchSegment (v0.2+) is a case-folded prefix on a path-segment boundary:
+	// "/api/users" matches "/api/users" and "/api/users/u_1" but not "/api/usersX".
+	// Matrix/path parameters (";jsessionid=..") are ignored in every segment.
+	// A bundle using it is rejected by v0.1 proxies (its signature cannot verify there), so it
+	// fails closed instead of silently running with prefix semantics.
+	RouteMatchSegment = "segment"
+)
+
 // RouteRule scopes a seal to specific HTTP methods and canonical path prefixes.
 type RouteRule struct {
 	Methods    []string `json:"methods,omitempty"`     // empty = all methods
 	PathPrefix string   `json:"path_prefix,omitempty"` // empty = all paths; matched against CanonicalPath
+	Match      string   `json:"match,omitempty"`       // "" (legacy prefix) | "segment"
+}
+
+// Validate rejects route rules this version cannot evaluate faithfully.
+func (r RouteRule) Validate() error {
+	switch r.Match {
+	case RouteMatchPrefix, RouteMatchSegment:
+	default:
+		return fmt.Errorf("unsupported route match mode %q", r.Match)
+	}
+	if r.PathPrefix != "" && !strings.HasPrefix(r.PathPrefix, "/") {
+		return fmt.Errorf("route path_prefix %q must start with /", r.PathPrefix)
+	}
+	return nil
+}
+
+func validateRoutes(routes []RouteRule) error {
+	for i, rr := range routes {
+		if err := rr.Validate(); err != nil {
+			return fmt.Errorf("routes[%d]: %w", i, err)
+		}
+	}
+	return nil
+}
+
+// segmentKey case-folds a canonical path and drops ";params" from every segment.
+func segmentKey(p string) string {
+	p = strings.ToLower(p)
+	if strings.IndexByte(p, ';') < 0 {
+		return p
+	}
+	segs := strings.Split(p, "/")
+	for i, sg := range segs {
+		if j := strings.IndexByte(sg, ';'); j >= 0 {
+			segs[i] = sg[:j]
+		}
+	}
+	return path.Clean("/" + strings.Join(segs, "/"))
+}
+
+func segmentPrefixMatch(normPath, prefix string) bool {
+	pref := segmentKey(CanonicalPath(prefix))
+	if pref == "/" {
+		return true
+	}
+	np := segmentKey(normPath)
+	return np == pref || strings.HasPrefix(np, pref+"/")
 }
 
 func (r RouteRule) Matches(method, normPath string) bool {
@@ -35,13 +96,17 @@ func (r RouteRule) Matches(method, normPath string) bool {
 			return false
 		}
 	}
-	if r.PathPrefix != "" {
-		pref := CanonicalPath(r.PathPrefix)
-		if !strings.HasPrefix(normPath, pref) {
-			return false
-		}
+	if r.PathPrefix == "" {
+		return true
 	}
-	return true
+	switch r.Match {
+	case RouteMatchPrefix:
+		return strings.HasPrefix(normPath, CanonicalPath(r.PathPrefix))
+	case RouteMatchSegment:
+		return segmentPrefixMatch(normPath, r.PathPrefix)
+	default:
+		return false // unreachable for loaded bundles: validateRoutes rejects unknown modes
+	}
 }
 
 // Manifest binds the guard's identity, scope, mode, expiry, and artifact hashes.
@@ -159,6 +224,9 @@ func BuildBundle(m Manifest, rawWasm []byte, source string, proof *ProofReceipt)
 	if m.Mode != "shadow" && m.Mode != "enforce" {
 		return nil, nil, fmt.Errorf("invalid mode %q (want shadow or enforce)", m.Mode)
 	}
+	if err := validateRoutes(m.Routes); err != nil {
+		return nil, nil, err
+	}
 	if m.CreatedAt.IsZero() {
 		m.CreatedAt = time.Now().UTC().Truncate(time.Second)
 	}
@@ -230,6 +298,9 @@ func VerifyBundle(b *Bundle, pub ed25519.PublicKey, now time.Time) ([]byte, *Ver
 	}
 	if !b.Manifest.ExpiresAt.IsZero() && now.After(b.Manifest.ExpiresAt) {
 		return nil, nil, fmt.Errorf("seal %s expired at %s", b.Manifest.ID, b.Manifest.ExpiresAt.Format(time.RFC3339))
+	}
+	if err := validateRoutes(b.Manifest.Routes); err != nil {
+		return nil, nil, err
 	}
 	wasm, err := base64.StdEncoding.DecodeString(b.WasmB64)
 	if err != nil {

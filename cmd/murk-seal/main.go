@@ -100,6 +100,7 @@ func cmdBuild(args []string) error {
 	tier := fs.Int("tier", 1, "seal tier (1=request, 2=response/stateful, 3=in-process)")
 	mode := fs.String("mode", "shadow", "mode: shadow|enforce")
 	route := fs.String("route", "", "comma-separated routes: METHOD:/prefix (or /prefix)")
+	routeMatch := fs.String("route-match", "prefix", "route match mode: prefix (v0.1 byte prefix) | segment (v0.2+, case-folded, segment boundary)")
 	ttl := fs.Duration("ttl", 7*24*time.Hour, "expiry TTL")
 	maxFuel := fs.Int64("max-fuel", seal.DefaultLimits().MaxFuel, "max Wasm fuel ops")
 	sandbox := fs.Bool("sandbox", false, "compile inside isolated --network=none --read-only Docker container")
@@ -112,6 +113,10 @@ func cmdBuild(args []string) error {
 	}
 	requireSandbox := os.Getenv("MURK_SEAL_REQUIRE_SANDBOX") == "1"
 	useSandbox := *sandbox || requireSandbox
+	routes, err := parseRoutes(*route, *routeMatch)
+	if err != nil {
+		return err
+	}
 	srcBytes, err := os.ReadFile(*srcPath)
 	if err != nil {
 		return err
@@ -150,7 +155,7 @@ func cmdBuild(args []string) error {
 	lim.MaxFuel = *maxFuel
 	b, rep, err := seal.BuildBundle(seal.Manifest{
 		ID: sealID, FindingID: *finding, Title: *title, Tier: *tier, Mode: *mode,
-		Routes: parseRoutes(*route), Limits: lim, CreatedAt: now, ExpiresAt: now.Add(*ttl),
+		Routes: routes, Limits: lim, CreatedAt: now, ExpiresAt: now.Add(*ttl),
 	}, rawWasm, string(srcBytes), proof)
 	if err != nil {
 		return err
@@ -743,9 +748,18 @@ func cmdVersion(args []string) error {
 	})
 }
 
-func parseRoutes(spec string) []seal.RouteRule {
+// parseRoutes parses "METHOD:/prefix,/prefix2" with the given match mode ("prefix" maps to
+// the legacy empty mode so v0.1-style bundles stay byte-identical).
+func parseRoutes(spec, match string) ([]seal.RouteRule, error) {
+	switch match {
+	case "", "prefix":
+		match = seal.RouteMatchPrefix
+	case seal.RouteMatchSegment:
+	default:
+		return nil, fmt.Errorf("unknown route match mode %q (want prefix or segment)", match)
+	}
 	if strings.TrimSpace(spec) == "" {
-		return nil
+		return nil, nil
 	}
 	var out []seal.RouteRule
 	for _, part := range strings.Split(spec, ",") {
@@ -753,16 +767,17 @@ func parseRoutes(spec string) []seal.RouteRule {
 		if part == "" {
 			continue
 		}
+		rr := seal.RouteRule{PathPrefix: part, Match: match}
 		if i := strings.IndexByte(part, ':'); i > 0 {
-			out = append(out, seal.RouteRule{
-				Methods:    []string{strings.ToUpper(strings.TrimSpace(part[:i]))},
-				PathPrefix: strings.TrimSpace(part[i+1:]),
-			})
-		} else {
-			out = append(out, seal.RouteRule{PathPrefix: part})
+			rr.Methods = []string{strings.ToUpper(strings.TrimSpace(part[:i]))}
+			rr.PathPrefix = strings.TrimSpace(part[i+1:])
 		}
+		if err := rr.Validate(); err != nil {
+			return nil, err
+		}
+		out = append(out, rr)
 	}
-	return out
+	return out, nil
 }
 
 func splitCSV(s string) []string {

@@ -12,5 +12,6 @@ func Features() []string {
 		"bypass-exp",    // bypass tokens must carry :exp= (<=24h) unless legacy is allowed
 		"bypass-aud",    // optional --bypass-audience; X-Murk-Seal-Bypass-Rejected / -Version headers
 		"reload-unload", // SIGHUP in directory mode unloads seals whose .mseal is gone
+		"route-segment", // RouteRule.match = "segment"
 	}
 }
