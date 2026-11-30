@@ -37,7 +37,7 @@ docker run --rm ghcr.io/murk-security/murk-seal:latest
 
 ```sh
 # Or grab a prebuilt static binary (macOS / Linux, amd64 / arm64)
-VERSION=0.1.0
+VERSION=0.2.0
 OS=$(uname -s | tr '[:upper:]' '[:lower:]')
 ARCH=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
 curl -fsSL "https://github.com/murk-security/murk-seal/releases/download/v${VERSION}/murk-seal_${VERSION}_${OS}_${ARCH}.tar.gz" \
@@ -143,6 +143,58 @@ All 8 guards compile to ~0.3–1.5 KB of pure Wasm and are built, verified, and 
 
 ---
 
+## No Rust Needed: Prebuilt Templates (v0.2)
+
+Five guards ship precompiled inside the binary. `template build` writes your parameters into a reserved, bounded data region of the template's Wasm (no compiler involved), re-runs the static verifier and emits an ordinary **unsigned shadow** `.mseal`. Same template + same parameters always give the same bytes, and anyone can re-derive them offline against the published hashes in [`templates/manifest.json`](templates/manifest.json):
+
+| Template | Parameters | Stops |
+|---|---|---|
+| `strip_response_fields` | `{"fields":["password_hash","[*].password_hash"]}` | PII / secret fields leaking in JSON responses |
+| `strip_request_fields` | `{"fields":["role","is_admin"]}` | mass assignment (strips JSON fields incl. duplicate & `\u`-escaped keys; denies form / other bodies carrying them) |
+| `block_ssrf_url` | `{"locators":["json:webhook_url","query:url"]}` | SSRF to loopback / private / IMDS / metadata / odd IP notations |
+| `block_route` | `{"paths":["/.git","/.env","/actuator"]}` | exposure routes that never have a legitimate use |
+| `block_header` | `{"headers":["x-middleware-subrequest"]}` | header-triggered framework CVEs |
+
+```sh
+murk-seal template build --template strip_response_fields \
+  --params '{"fields":["password_hash","[*].password_hash"]}' \
+  --finding F-123 --route GET:/api/users --out ./seals/pii.mseal   # route-match defaults to segment
+murk-seal template verify ./seals/pii.mseal                        # offline re-derivation of the Wasm
+```
+
+Details and the parameter-region format: [`templates/README.md`](templates/README.md).
+
+## Prove It Against Recorded Traffic (v0.2)
+
+`murk-seal prove` replays **recorded** exchanges (the exploit, sibling objects, normal user traffic, other routes) through the real proxy code path in-process (route matching, body buffering, encodings, markers), with a stub upstream that plays the recorded response. It also derives bypass variants from each exploit: path encodings and case, `;params`, sibling ids, duplicate / `\u`-escaped JSON keys, other content types, SSRF host notations, `_` header names. Every case must pass; there is no partial credit:
+
+- **exploit / variant / route_sibling** must be *neutralised*: denied, or the forbidden key absent at any depth in what the client (response harm) or the upstream (request harm) received. A state-changing request that reached the upstream intact never counts.
+- **benign** must pass *byte-identical* with no seal marker; **scope** must match no seal at all.
+
+```sh
+murk-seal prove --bundle ./seals/pii.mseal --cases cases.json \
+  --transcript transcript.json --out-bundle ./seals/pii.proven.mseal   # exit 1 unless every case passes
+```
+
+The receipt is the existing `ProofReceipt`; its `transcript_sha256` binds the deterministic transcript. Case format (`murk.seal.prove/v1`) and worked examples, including the failure modes it exists to catch: [`testdata/prove`](testdata/prove).
+
+## Retests: Expiring Bypass Tokens and Signals (v0.2)
+
+A retest checks the real fix *underneath* a seal by sending `X-Murk-Seal-Bypass: <scope>:exp=<unix>:<hmac>`. Tokens must expire within 24 hours (`--bypass-allow-legacy-tokens` restores v0.1 behaviour), can be bound to an audience (`--bypass-audience`), and the secret can come from a file (`--bypass-secret-file`). Mint one with `murk-seal bypass-token --secret-file s --scope run:42 --ttl 1h`.
+
+Every response tells the retest what happened:
+
+| Header | Meaning |
+|---|---|
+| `X-Murk-Seal: <id>` or `*` | a seal denied this request (`*` = proxy-level fail-closed: 413 / undecodable or unsupported encoding / oversized response) |
+| `X-Murk-Seal-Mutated: <ids>` | an enforcing seal rewrote the request or response |
+| `X-Murk-Seal-Bypassed: 1` + `X-Murk-Seal-Version` | the bypass token was honoured (version only on bypassed responses) |
+| `X-Murk-Seal-Bypass-Rejected: expired\|invalid\|unconfigured` | the token was refused and the request was sealed as usual |
+
+Treat the *presence* of `X-Murk-Seal` or `X-Murk-Seal-Mutated` as "a seal acted here": absence of an exploit behind a seal is not a fix.
+
+---
+
 ## Author, Sign, Run & Retire Your Own Seal
 
 Production hosts only need the static `murk-seal` binary (or Docker image). Authoring and compiling new `.rs` guards on a build machine additionally uses `rustup target add wasm32-unknown-unknown`:
@@ -158,14 +210,15 @@ murk-seal build \
   --finding CVE-2025-29927 \
   --title "Block spoofed Next.js x-middleware-subrequest" \
   --tier 1 \
-  --route / \
+  --route / --route-match segment \
   --out ./seals/nextjs.mseal
 
 # 3. Inspect, sign with YOUR operator key, and promote shadow -> enforce
 murk-seal sign --key operator.key --mode enforce ./seals/nextjs.mseal
 murk-seal verify --pubkey operator.pub ./seals/nextjs.mseal
 
-# 4. Run the proxy in front of your app (SIGHUP hot-reloads ./seals with zero downtime)
+# 4. Run the proxy in front of your app (SIGHUP hot-reloads ./seals with zero downtime;
+#    deleting a .mseal and sending SIGHUP unloads it, a bad file is logged and skipped)
 murk-seal proxy \
   --upstream http://127.0.0.1:3000 \
   --listen 127.0.0.1:8080 \
@@ -173,7 +226,7 @@ murk-seal proxy \
   --bundle ./seals \
   --pubkey operator.pub \
   --jwt-jwks https://your-idp.example.com/.well-known/jwks.json \
-  --bypass-secret "$RETEST_HMAC_SECRET" \
+  --bypass-secret-file ./retest.secret \
   --ledger ./audit.jsonl \
   --ledger-key runtime.key
 ```
@@ -218,7 +271,7 @@ The core Wasm ABI and `.mseal` bundle format are runtime-agnostic. Today `murk-s
 1. **Non-HTTP flaws:** Cannot mitigate data-at-rest storage flaws, leaked Git secrets, or offline background jobs.
 2. **Write-side blind IDORs:** Opaque-ID mutations (e.g., `DELETE /api/invoices/9921`) where ownership lives only in a database require either a session-minted allowlist (`allowlist_put`/`allowlist_has`) or an in-process middleware hook.
 3. **Auth visibility:** Tenant guards require verifiable JWTs (`--jwt-secret`, `--jwt-pubkey`, rotating `--jwt-jwks`, `--jwt-cookies`) or trusted gateway headers (`--trusted-claim-header ws_id=X-Auth-Workspace`).
-4. **Buffered body cap:** Actively body-guarded routes buffer up to `MaxBodyBytes` (default `1 MiB`) and fail closed in `enforce` mode; shadow-only routes stream oversized bodies intact without returning `413` and suppress debug headers unless `--emit-shadow-header` is set.
+4. **Buffered body cap:** Actively body-guarded routes buffer up to `MaxBodyBytes` (default `1 MiB`) and fail closed in `enforce` mode (marked `X-Murk-Seal: *`); shadow-only routes stream oversized bodies intact without returning `413` and suppress debug headers unless `--emit-shadow-header` is set.
 5. **Distributed race locks:** The built-in `StateStore` serializes TOCTOU races per replica; multi-region locks require shared state (e.g., Cloudflare Durable Objects or Envoy `shared_data`).
 
 ```sh
@@ -234,7 +287,7 @@ go test -bench=BenchmarkIDORGuardEval -benchmem ./...
 
 `murk-seal` is Apache-2.0 open source and runs completely standalone inside your infrastructure—your Ed25519 signing keys never leave your control.
 
-It is also the open-source enforcement layer behind **[Murk](https://murk.sh)**, our autonomous AI pentesting platform. When Murk discovers and proves a live vulnerability against your app, it doesn't just file a ticket—alongside the permanent code-fix PR, Murk synthesizes a surgical `.mseal` guard, points a fresh AI attacker at its own Seal to hunt for URL/header/JSON bypasses, replays normal user traffic to verify zero regressions, and presents the readable guard + proof scorecard for your team to sign. Once your fix PR deploys, Murk retests the underlying app through the authenticated `X-Murk-Seal-Bypass` header and retires the Seal automatically—closing the full **Scan → Prove → Seal → Fix → Auto-Unseal** loop.
+It is also the open-source enforcement layer behind **[Murk](https://murk.sh)**, our autonomous AI pentesting platform. When Murk discovers and proves a live vulnerability against your app, it doesn't just file a ticket—alongside the permanent code-fix PR, Murk synthesizes a surgical `.mseal` guard, points a fresh AI attacker at its own Seal to hunt for URL/header/JSON bypasses, replays normal user traffic to verify zero regressions, and presents the readable guard + proof scorecard for your team to sign. Once your fix PR deploys, Murk retests the underlying app through a short-lived, authenticated `X-Murk-Seal-Bypass` token and retires the Seal automatically—closing the full **Scan → Prove → Seal → Fix → Auto-Unseal** loop.
 
 Learn more at **[murk.sh](https://murk.sh)**.
 
