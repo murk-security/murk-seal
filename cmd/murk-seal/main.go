@@ -96,18 +96,40 @@ func cmdBuild(args []string) error {
 	route := fs.String("route", "", "comma-separated routes: METHOD:/prefix (or /prefix)")
 	ttl := fs.Duration("ttl", 7*24*time.Hour, "expiry TTL")
 	maxFuel := fs.Int64("max-fuel", seal.DefaultLimits().MaxFuel, "max Wasm fuel ops")
+	sandbox := fs.Bool("sandbox", false, "compile inside isolated --network=none --read-only Docker container")
+	sandboxImage := fs.String("sandbox-image", "", "Docker image for --sandbox (default: ghcr.io/murk-security/murk-seal-rustc:1.83)")
+	proofPath := fs.String("proof", "", "optional ProofReceipt JSON file to embed in bundle")
 	out := fs.String("out", "guard.mseal", "output .mseal file")
 	_ = fs.Parse(args)
 	if *srcPath == "" {
 		return errors.New("--src required")
 	}
+	requireSandbox := os.Getenv("MURK_SEAL_REQUIRE_SANDBOX") == "1"
+	useSandbox := *sandbox || requireSandbox
 	srcBytes, err := os.ReadFile(*srcPath)
 	if err != nil {
 		return err
 	}
-	rawWasm, err := seal.CompileRust(string(srcBytes))
+	var rawWasm []byte
+	if useSandbox {
+		rawWasm, err = seal.CompileRustSandboxed(string(srcBytes), *sandboxImage)
+	} else {
+		rawWasm, err = seal.CompileRust(string(srcBytes))
+	}
 	if err != nil {
 		return err
+	}
+	var proof *seal.ProofReceipt
+	if *proofPath != "" {
+		rawProof, err := os.ReadFile(*proofPath)
+		if err != nil {
+			return fmt.Errorf("read --proof: %w", err)
+		}
+		var pr seal.ProofReceipt
+		if err := json.Unmarshal(rawProof, &pr); err != nil {
+			return fmt.Errorf("parse --proof: %w", err)
+		}
+		proof = &pr
 	}
 	sealID := *id
 	if sealID == "" {
@@ -123,7 +145,7 @@ func cmdBuild(args []string) error {
 	b, rep, err := seal.BuildBundle(seal.Manifest{
 		ID: sealID, FindingID: *finding, Title: *title, Tier: *tier, Mode: *mode,
 		Routes: parseRoutes(*route), Limits: lim, CreatedAt: now, ExpiresAt: now.Add(*ttl),
-	}, rawWasm, string(srcBytes), nil)
+	}, rawWasm, string(srcBytes), proof)
 	if err != nil {
 		return err
 	}
@@ -446,7 +468,8 @@ func cmdEval(args []string) error {
 		return err
 	}
 	ctx := context.Background()
-	eng, err := seal.NewEngine(ctx, b.Manifest.Limits, seal.NewStateStore(1024))
+	stateStore := seal.NewStateStore(1024)
+	eng, err := seal.NewEngine(ctx, b.Manifest.Limits, stateStore)
 	if err != nil {
 		return err
 	}
@@ -458,14 +481,18 @@ func cmdEval(args []string) error {
 	defer cs.Close(ctx)
 
 	type probeIn struct {
-		Method     string            `json:"method"`
-		Path       string            `json:"path"`
-		Query      string            `json:"query"`
-		Headers    map[string]string `json:"headers"`
-		Body       string            `json:"body"`
-		RespStatus int               `json:"resp_status"`
-		RespBody   string            `json:"resp_body"`
-		JWTClaims  map[string]any    `json:"jwt_claims"`
+		Method              string            `json:"method"`
+		Path                string            `json:"path"`
+		Query               string            `json:"query"`
+		Headers             map[string]string `json:"headers"`
+		Cookies             map[string]string `json:"cookies"`
+		Body                string            `json:"body"`
+		RespStatus          int               `json:"resp_status"`
+		RespHeaders         map[string]string `json:"resp_headers"`
+		RespBody            string            `json:"resp_body"`
+		JWTClaims           map[string]any    `json:"jwt_claims"`
+		TrustedClaimHeaders map[string]string `json:"trusted_claim_headers"`
+		ResetState          bool              `json:"reset_state"`
 	}
 	var probes []probeIn
 	if err := json.NewDecoder(os.Stdin).Decode(&probes); err != nil {
@@ -485,6 +512,9 @@ func cmdEval(args []string) error {
 	}
 	results := make([]probeOut, 0, len(probes))
 	for _, p := range probes {
+		if p.ResetState {
+			stateStore.Reset()
+		}
 		method := p.Method
 		if method == "" {
 			method = "GET"
@@ -505,19 +535,61 @@ func cmdEval(args []string) error {
 		for k, v := range p.Headers {
 			hdrs.Set(k, v)
 		}
+		respHdrs := http.Header{}
+		for k, v := range p.RespHeaders {
+			respHdrs.Set(k, v)
+		}
+		cookies := map[string]string{}
+		for k, v := range p.Cookies {
+			cookies[k] = v
+		}
+		if rawCookie := hdrs.Get("Cookie"); rawCookie != "" {
+			for _, part := range strings.Split(rawCookie, ";") {
+				if eq := strings.IndexByte(part, '='); eq > 0 {
+					ck := strings.TrimSpace(part[:eq])
+					cv := strings.TrimSpace(part[eq+1:])
+					if ck != "" {
+						if _, exists := cookies[ck]; !exists {
+							cookies[ck] = cv
+						}
+					}
+				}
+			}
+		}
 		claims := p.JWTClaims
 		if claims == nil && len(*jwtSecret) > 0 {
+			tok := ""
 			if auth := hdrs.Get("Authorization"); strings.HasPrefix(strings.ToLower(auth), "bearer ") {
-				if c, ok := seal.VerifyHS256JWT(strings.TrimSpace(auth[7:]), []byte(*jwtSecret)); ok {
+				tok = strings.TrimSpace(auth[7:])
+			} else {
+				for _, cname := range []string{"session", "token"} {
+					if cv, ok := cookies[cname]; ok && cv != "" {
+						tok = cv
+						break
+					}
+				}
+			}
+			if tok != "" {
+				if c, ok := seal.VerifyHS256JWT(tok, []byte(*jwtSecret)); ok {
 					claims = c
+				}
+			}
+		}
+		if len(p.TrustedClaimHeaders) > 0 {
+			if claims == nil {
+				claims = map[string]any{}
+			}
+			for claim, hdrName := range p.TrustedClaimHeaders {
+				if v := hdrs.Get(hdrName); v != "" {
+					claims[claim] = v
 				}
 			}
 		}
 		qv, _ := url.ParseQuery(p.Query)
 		ec := &seal.ExecContext{
 			Method: method, RawPath: p.Path, NormPath: norm, RawQuery: p.Query, Query: qv,
-			ReqHeaders: hdrs, ReqBody: []byte(p.Body), JWTClaims: claims,
-			RespStatus: p.RespStatus, RespHeaders: http.Header{}, RespBody: []byte(p.RespBody),
+			ReqHeaders: hdrs, ReqBody: []byte(p.Body), Cookies: cookies, JWTClaims: claims,
+			RespStatus: p.RespStatus, RespHeaders: respHdrs, RespBody: []byte(p.RespBody),
 		}
 		out := probeOut{Matched: true, Status: p.RespStatus}
 		if cs.HasHook(seal.HookRequest) {

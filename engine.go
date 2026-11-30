@@ -127,6 +127,14 @@ func (s *StateStore) AcquireLease(key string, ttl time.Duration, now time.Time) 
 	return true
 }
 
+// Reset clears all allowlist entries and race leases (used between isolated eval probe suites).
+func (s *StateStore) Reset() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.kv = make(map[string]time.Time)
+	s.leases = make(map[string]time.Time)
+}
+
 // Engine hosts verified, fuel-metered Wasm guards in wazero with zero CGo and zero WASI.
 type Engine struct {
 	rt    wazero.Runtime
