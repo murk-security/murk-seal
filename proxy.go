@@ -86,6 +86,9 @@ type Proxy struct {
 	seals   map[string]*activeSeal
 	retired map[string]struct{} // prevents stale .mseal files from resurrecting a retired seal on reload
 
+	reloadMu sync.Mutex
+	dirSeals map[string]dirSource // seal ID -> the directory file it was loaded from (guarded by reloadMu)
+
 	requests      atomic.Int64
 	shadowHits    atomic.Int64
 	enforceBlocks atomic.Int64
@@ -141,8 +144,9 @@ func NewProxy(ctx context.Context, cfg ProxyConfig) (*Proxy, error) {
 		client:  client,
 		rp:      rp,
 		engine:  eng,
-		seals:   make(map[string]*activeSeal),
-		retired: make(map[string]struct{}),
+		seals:    make(map[string]*activeSeal),
+		retired:  make(map[string]struct{}),
+		dirSeals: make(map[string]dirSource),
 	}, nil
 }
 
@@ -229,60 +233,235 @@ func (p *Proxy) Retire(ctx context.Context, ord *RetirementOrder) error {
 	return nil
 }
 
-// LoadPath loads either a single .mseal file or all *.mseal (and applies *.retire.json) in a directory.
+// dirSource records which directory file a loaded seal came from, so a reload can unload
+// seals whose file was removed.
+type dirSource struct {
+	dir  string
+	file string
+}
+
+// ReloadError is one file that could not be applied during a reload.
+type ReloadError struct {
+	File   string `json:"file"`
+	SealID string `json:"seal_id,omitempty"`
+	Err    string `json:"error"`
+}
+
+// ReloadReport summarizes one Reload pass.
+type ReloadReport struct {
+	Loaded    []string      `json:"loaded,omitempty"`    // (re)activated this pass
+	Unchanged []string      `json:"unchanged,omitempty"` // already active with identical content
+	Unloaded  []string      `json:"unloaded,omitempty"`  // file removed from the directory
+	Retired   []string      `json:"retired,omitempty"`   // retired by a .retire.json order
+	Errors    []ReloadError `json:"errors,omitempty"`    // skipped files; the rest of the pass still applied
+}
+
+// Err joins the per-file errors (nil if every file applied).
+func (r *ReloadReport) Err() error {
+	if r == nil || len(r.Errors) == 0 {
+		return nil
+	}
+	errs := make([]error, 0, len(r.Errors))
+	for _, e := range r.Errors {
+		errs = append(errs, fmt.Errorf("%s: %s", e.File, e.Err))
+	}
+	return errors.Join(errs...)
+}
+
+// LoadPath loads either a single .mseal file or all *.mseal (and applies *.retire.json) in a
+// directory. It is Reload plus an error that joins every per-file failure; a bad file never
+// prevents the remaining files from being applied.
 func (p *Proxy) LoadPath(ctx context.Context, path string) error {
-	fi, err := os.Stat(path)
+	rep, err := p.Reload(ctx, path)
 	if err != nil {
 		return err
+	}
+	return rep.Err()
+}
+
+// Reload (re)applies path. For a directory it loads every *.mseal, applies *.retire.json
+// orders, and unloads seals previously loaded from this directory whose .mseal file is gone
+// (ledger event "unload"). Per-file failures are collected in the report (and the ledger)
+// instead of aborting the pass; a seal whose file exists but no longer parses or verifies
+// keeps its previously loaded version. The returned error is reserved for path-level failures.
+func (p *Proxy) Reload(ctx context.Context, path string) (*ReloadReport, error) {
+	p.reloadMu.Lock()
+	defer p.reloadMu.Unlock()
+	rep := &ReloadReport{}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return rep, err
 	}
 	if !fi.IsDir() {
 		b, err := ReadBundleFile(path)
 		if err != nil {
-			return err
+			rep.Errors = append(rep.Errors, ReloadError{File: path, Err: err.Error()})
+			return rep, nil
 		}
-		return p.LoadBundle(ctx, b)
+		p.applyBundle(ctx, rep, path, b)
+		return rep, nil
 	}
-	entries, err := os.ReadDir(path)
+	dir := filepath.Clean(path)
+	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return err
+		return rep, err
 	}
 	retired := map[string]*RetirementOrder{}
 	for _, e := range entries {
-		if !e.IsDir() && strings.HasSuffix(e.Name(), ".retire.json") {
-			raw, err := os.ReadFile(filepath.Join(path, e.Name()))
-			if err != nil {
-				return err
-			}
-			var ord RetirementOrder
-			if err := json.Unmarshal(raw, &ord); err != nil {
-				return err
-			}
-			if err := VerifyRetirement(&ord, p.cfg.OperatorPubKey); err != nil && !p.cfg.AllowUnsignedDev {
-				return err
-			}
-			retired[ord.SealID] = &ord
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".retire.json") {
+			continue
+		}
+		file := filepath.Join(dir, e.Name())
+		ord, err := readRetirementFile(file)
+		if err == nil && !p.cfg.AllowUnsignedDev {
+			err = VerifyRetirement(ord, p.cfg.OperatorPubKey)
+		}
+		if err != nil {
+			rep.Errors = append(rep.Errors, ReloadError{File: file, Err: err.Error()})
+			_, _ = p.cfg.Ledger.Append("reject", "*", "", "", "retire file "+e.Name()+": "+err.Error())
+			continue
+		}
+		retired[ord.SealID] = ord
+	}
+
+	// Previous file -> seal ID mapping, so an unreadable file keeps protecting with the
+	// version that was loaded from it.
+	prevByFile := map[string]string{}
+	for id, src := range p.dirSeals {
+		if src.dir == dir {
+			prevByFile[src.file] = id
 		}
 	}
+	present := map[string]string{} // seal ID -> file providing it in this pass
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".mseal") {
 			continue
 		}
-		b, err := ReadBundleFile(filepath.Join(path, e.Name()))
-		if err != nil {
-			return err
+		file := filepath.Join(dir, e.Name())
+		b, err := ReadBundleFile(file)
+		if err == nil && b.Manifest.ID == "" {
+			err = errors.New("bundle has no manifest.id")
 		}
-		if ord, ok := retired[b.Manifest.ID]; ok {
-			_ = p.Retire(ctx, ord)
+		if err != nil {
+			rep.Errors = append(rep.Errors, ReloadError{File: file, Err: err.Error()})
+			_, _ = p.cfg.Ledger.Append("reject", "*", "", "", "bundle file "+e.Name()+": "+err.Error())
+			if id, ok := prevByFile[file]; ok {
+				present[id] = file
+			}
 			continue
 		}
-		if err := p.LoadBundle(ctx, b); err != nil {
-			return err
+		id := b.Manifest.ID
+		if other, dup := present[id]; dup {
+			rep.Errors = append(rep.Errors, ReloadError{File: file, SealID: id, Err: "duplicate seal id (also in " + filepath.Base(other) + ")"})
+			continue
 		}
+		present[id] = file
+		if ord, ok := retired[id]; ok {
+			if err := p.Retire(ctx, ord); err == nil {
+				rep.Retired = append(rep.Retired, id)
+			}
+			delete(retired, id)
+			continue
+		}
+		p.applyBundle(ctx, rep, file, b)
 	}
 	for _, ord := range retired {
-		_ = p.Retire(ctx, ord)
+		if err := p.Retire(ctx, ord); err == nil {
+			rep.Retired = append(rep.Retired, ord.SealID)
+		}
 	}
-	return nil
+
+	// Unload seals this directory used to provide whose file is gone.
+	for id, src := range p.dirSeals {
+		if src.dir != dir {
+			continue
+		}
+		if _, ok := present[id]; ok {
+			continue
+		}
+		delete(p.dirSeals, id)
+		if p.unload(ctx, id, "file removed: "+filepath.Base(src.file)) {
+			rep.Unloaded = append(rep.Unloaded, id)
+		}
+	}
+	p.mu.RLock()
+	for id, file := range present {
+		if _, active := p.seals[id]; active {
+			p.dirSeals[id] = dirSource{dir: dir, file: file}
+		} else {
+			delete(p.dirSeals, id)
+		}
+	}
+	p.mu.RUnlock()
+	sort.Strings(rep.Loaded)
+	sort.Strings(rep.Unchanged)
+	sort.Strings(rep.Unloaded)
+	sort.Strings(rep.Retired)
+	return rep, nil
+}
+
+// applyBundle loads b unless an identical bundle is already active.
+func (p *Proxy) applyBundle(ctx context.Context, rep *ReloadReport, file string, b *Bundle) {
+	id := b.Manifest.ID
+	p.mu.RLock()
+	cur := p.seals[id]
+	p.mu.RUnlock()
+	if cur != nil && sameBundle(cur.bundle, b) {
+		rep.Unchanged = append(rep.Unchanged, id)
+		return
+	}
+	if err := p.LoadBundle(ctx, b); err != nil {
+		rep.Errors = append(rep.Errors, ReloadError{File: file, SealID: id, Err: err.Error()})
+		return
+	}
+	rep.Loaded = append(rep.Loaded, id)
+}
+
+func sameBundle(a, b *Bundle) bool {
+	pa, err1 := bundleSignPayload(a)
+	pb, err2 := bundleSignPayload(b)
+	if err1 != nil || err2 != nil || !bytes.Equal(pa, pb) || a.WasmB64 != b.WasmB64 || a.Source != b.Source {
+		return false
+	}
+	if (a.Signature == nil) != (b.Signature == nil) {
+		return false
+	}
+	return a.Signature == nil || *a.Signature == *b.Signature
+}
+
+// Unload removes an active seal without retiring it (it may be loaded again later).
+func (p *Proxy) Unload(ctx context.Context, sealID string) bool {
+	p.reloadMu.Lock()
+	delete(p.dirSeals, sealID)
+	p.reloadMu.Unlock()
+	return p.unload(ctx, sealID, "unloaded")
+}
+
+func (p *Proxy) unload(ctx context.Context, sealID, detail string) bool {
+	p.mu.Lock()
+	old, ok := p.seals[sealID]
+	if ok {
+		delete(p.seals, sealID)
+	}
+	p.mu.Unlock()
+	if !ok {
+		return false
+	}
+	_ = old.compiled.Close(ctx)
+	_, _ = p.cfg.Ledger.Append("unload", sealID, old.bundle.Manifest.FindingID, old.bundle.Manifest.WasmSHA256, detail)
+	return true
+}
+
+func readRetirementFile(path string) (*RetirementOrder, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var ord RetirementOrder
+	if err := json.Unmarshal(raw, &ord); err != nil {
+		return nil, err
+	}
+	return &ord, nil
 }
 
 func (p *Proxy) Stats() ProxyStats {

@@ -353,11 +353,14 @@ func cmdProxy(args []string) error {
 	}
 	defer p.Close(context.Background())
 
+	// Startup stays strict (as in v0.1): every failing file is reported and the proxy exits.
 	if err := p.LoadPath(ctx, *bundlePath); err != nil {
 		return err
 	}
 
-	// Reload bundle directory on SIGHUP (zero-downtime seal promotion / retirement).
+	// Reload on SIGHUP (zero-downtime promotion / retirement). In directory mode a reload
+	// unloads seals whose .mseal file was removed; a bad file is logged and skipped while the
+	// rest of the directory still applies.
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)
 	go func() {
@@ -366,7 +369,12 @@ func cmdProxy(args []string) error {
 			case <-ctx.Done():
 				return
 			case <-hup:
-				_ = p.LoadPath(ctx, *bundlePath)
+				rep, err := p.Reload(ctx, *bundlePath)
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "murk-seal: reload %s failed: %v (active seals unchanged)\n", *bundlePath, err)
+					continue
+				}
+				logReload(rep, p.Stats().ActiveSeals)
 			}
 		}
 	}()
@@ -632,6 +640,14 @@ func cmdEval(args []string) error {
 		results = append(results, out)
 	}
 	return printJSON(results)
+}
+
+func logReload(rep *seal.ReloadReport, active []string) {
+	fmt.Fprintf(os.Stderr, "murk-seal: reload: loaded=%v unchanged=%d unloaded=%v retired=%v errors=%d active=%v\n",
+		rep.Loaded, len(rep.Unchanged), rep.Unloaded, rep.Retired, len(rep.Errors), active)
+	for _, e := range rep.Errors {
+		fmt.Fprintf(os.Stderr, "murk-seal: reload: skipped %s: %s\n", e.File, e.Err)
+	}
 }
 
 // resolveBypassSecret returns the bypass secret from --bypass-secret-file (preferred, so it
